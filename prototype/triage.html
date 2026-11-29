@@ -10,7 +10,7 @@
   --bg: #f6f7f5; --surface: #ffffff; --fg: #1d2421; --muted: #5d6863; --line: #d9ddd9;
   --accent: #0f766e; --ok: #2f7d4f; --bad: #b42318; --truth: #d6336c; --switch: #7048e8;
   --heat-mid: #ecebe6; --heat-low: #c2410c; --heat-high: #2563eb; --conc-high: #6d28d9;
-  --det-c: #e8590c; --det-r10: #1c7ed6; --det-r20: #0ca678;
+  --det-c: #e8590c; --det-r10: #1c7ed6; --det-r20: #0ca678; --episode: #212529;
   --sans: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 }
@@ -18,7 +18,7 @@
   --bg: #131716; --surface: #1b2120; --fg: #e4e9e6; --muted: #99a59f; --line: #2f3836;
   --accent: #2dd4bf; --ok: #4ade80; --bad: #f87171; --truth: #f472b6; --switch: #b197fc;
   --heat-mid: #2b3230; --heat-low: #fb923c; --heat-high: #60a5fa; --conc-high: #a78bfa;
-  --det-c: #ff922b; --det-r10: #4dabf7; --det-r20: #38d9a9; color-scheme: dark } }
+  --det-c: #ff922b; --det-r10: #4dabf7; --det-r20: #38d9a9; --episode: #f8f9fa; color-scheme: dark } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.5; padding: 20px 16px 40px; }
 .wrap { max-width: 1320px; margin: 0 auto; display: grid; gap: 14px; }
@@ -82,9 +82,9 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
 
   <section class="controls" aria-label="Controls">
     <label class="field"><span>Data</span>
-      <select id="dataset"><option value="synthetic">Synthetic (seed 5)</option><option value="mf">MF candidate (seed 123)</option></select></label>
+      <select id="dataset"><option value="synthetic">Synthetic (seed 5)</option><option value="mf">MF candidate (seed 123)</option><option value="mf_repeats">MF, repeats allowed (seed 123)</option></select></label>
     <label class="field"><span>Group by</span>
-      <select id="groupBy"><option value="truth">Correctness (needs truth)</option><option value="alarms">Alarms only</option><option value="focus">Selected detector (from overview)</option></select></label>
+      <select id="groupBy"><option value="truth">Correctness (needs truth)</option><option value="alarms">Alarms only</option><option value="focus">Selected detector (from overview)</option><option value="episode">Selected detector vs episode (MF)</option></select></label>
     <label class="field"><span>Reference</span>
       <select id="ref"><option value="startup">Step 19</option><option value="early_mf">Step 29 (MF only)</option></select></label>
     <label class="field"><span>Calibration target α (at 1×)</span>
@@ -106,6 +106,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
     <label class="field"><span>Cells show</span>
       <select id="view"><option value="conc" selected>Recent topic concentration</option><option value="topics">Topic consumed</option><option value="div">Diversity vs reference (selected detector)</option></select></label>
     <label class="check"><input id="truth" type="checkbox"><span>Show ground truth</span></label>
+    <label class="check"><input id="episodes" type="checkbox"><span>Show narrowing episodes (MF)</span></label>
   </section>
 
   <section class="panel" aria-label="Overview">
@@ -146,7 +147,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
       <p class="note mono" id="flagSummary"></p>
     </section>
   </div>
-  <p class="note">Alarms are recomputed in the page from series rounded to 4 decimals, with thresholds from the synthetic calibration (seeds 0–4) times the threshold scale, so a few may differ from the published tables. Recent topic concentration is the share of the last 10 items held by their two most frequent topics; its rise compares steps 90–119 with the 10 steps ending at the reference. It uses neither the diversity measure nor the user's preferences. Your judgments are saved in this browser only.</p>
+  <p class="note">Alarms are recomputed in the page from series rounded to 4 decimals, with thresholds from the synthetic calibration (seeds 0–4) times the threshold scale, so a few may differ from the published tables. Recent topic concentration is the share of the last 10 items held by their two most frequent topics; its rise compares steps 90–119 with the 10 steps ending at the reference. It uses neither the diversity measure nor the user's preferences. An MF narrowing episode (docs/spec.md §7) starts with the first 20 consecutive MF steps whose items have at most two main topics and lasts while the topics since its start stay at two or fewer; it uses topics only, never the diversity series, and is a description, not ground truth. Your judgments are saved in this browser only.</p>
 </div>
 
 <script src="../data/triage_data.js"></script>
@@ -158,6 +159,9 @@ const DFULL = { c: "cumulative", r10: "rolling10", r20: "rolling20" };
 const TOPIC = ["#4e79a7","#a0cbe8","#f28e2b","#ffbe7d","#59a14f","#8cd17d","#b6992d","#f1ce63","#499894","#86bcb6",
                "#e15759","#ff9d9a","#79706e","#bab0ac","#d37295","#fabfd2","#b07aa1","#d4a6c8","#9d7660","#d7b5a6"];
 const SC = { s: "stationary", a: "abrupt", g: "gradual", m: "MF" };
+const DSNAME = { synthetic: "synthetic", mf: "MF candidate", mf_repeats: "MF, repeats allowed" };
+// Alarm timing relative to an MF episode (docs/spec.md §7), used by the "episode" grouping and overview column.
+const EPISODE_GROUPS = ["during", "before", "after", "none", "noep"];
 // Reference name -> [reference index, first index at which an alarm can fire] (docs/spec.md §7).
 const REFS = { startup: [19, 20], early_mf: [29, 30] };
 const AUDIT_SIZE = 20, AUDIT_SEED = 2026;
@@ -165,7 +169,7 @@ const $ = (id) => document.getElementById(id);
 const ALPHAS = ["0.05", "0.10", "0.20"];
 // focus: the detector picked in the overview, or null; it drives the "focus" grouping and the "others" sort.
 const state = { dataset: "synthetic", groupBy: "truth", ref: "startup", alpha: "0.10", scale: 1, scenario: "all",
-                sort: "conc", view: "conc", truth: false, group: "allwrong", selected: null, audit: null, focus: null };
+                sort: "conc", view: "conc", truth: false, episodes: false, group: "allwrong", selected: null, audit: null, focus: null };
 let DATA = window.TRIAGE_DATA, sets = {}, rows = [], shown = [], rowH = 6, flags = {};
 try { flags = JSON.parse(localStorage.getItem("triage-flags") || "{}"); } catch (e) { flags = {}; }
 
@@ -184,7 +188,7 @@ function prepare(r) {
     const top = Object.values(counts).sort((a, b) => b - a);
     conc[t] = ((top[0] || 0) + (top[1] || 0)) / 10;
   }
-  return { id: r.id, sc: r.sc, user: r.u, t: r.t, tp: r.tp, conc, s: { c: dec(r.c), r10: dec(r.r10), r20: dec(r.r20) } };
+  return { id: r.id, sc: r.sc, user: r.u, t: r.t, tp: r.tp, ep: r.ep || null, conc, s: { c: dec(r.c), r10: dec(r.r10), r20: dec(r.r20) } };
 }
 
 // Step 3: alarm rule, scoring and the three sorting scores.
@@ -197,6 +201,12 @@ function firstAlarm(v, theta, refIdx, start) {
 function isCorrect(r, a) { return r.sc === "s" ? a < 0 : a >= r.t && a <= r.t + 39; }
 function thetaOf(d) { return DATA.thetas[DFULL[d]][state.alpha] * state.scale; }
 const hasTruth = () => state.dataset === "synthetic";
+const seedOf = () => DATA[state.dataset].seed;
+// Where a first alarm falls relative to the history's episode; "noep" when the history has none.
+function episodeGroup(r, a) {
+  if (!r.ep) return "noep";
+  return a < 0 ? "none" : a < r.ep[0] ? "before" : a <= r.ep[1] ? "during" : "after";
+}
 
 function evaluate() {
   const [refIdx, start] = REFS[state.ref];
@@ -219,6 +229,7 @@ function evaluate() {
     const f = state.focus;
     r.others = f ? DET.filter((d) => d !== f && verdict(d) !== verdict(f)).length : 0;
     if (state.groupBy === "focus") { r.group = focusGroup(r, f); r.first10 = r.alarm[f] >= 20 && r.alarm[f] <= 29; continue; }
+    if (state.groupBy === "episode") { r.group = episodeGroup(r, r.alarm[f]); continue; }
     const n = state.groupBy === "truth" ? DET.filter((d) => r.ok[d]).length : fired.length;
     r.group = state.groupBy === "truth" ? (n === 3 ? "allright" : n === 0 ? "allwrong" : "disagree")
                                          : (n === 3 ? "allalarm" : n === 0 ? "noalarm" : "disagree");
@@ -254,6 +265,11 @@ function overviewStats() {
     const th = DATA.thetas[DFULL[d]][a] * state.scale;
     const alarms = rows.map((r) => firstAlarm(r.s[d], th, refIdx, start));
     stats[d + "|" + a] = { theta: th, ...(hasTruth() ? scoreSynthetic(alarms) : scoreMF(alarms)) };
+    if (!hasTruth()) {
+      const groups = rows.map((r, i) => episodeGroup(r, alarms[i]));
+      stats[d + "|" + a].episodes = groups.filter((g) => g !== "noep").length;
+      stats[d + "|" + a].during = groups.filter((g) => g === "during").length;
+    }
   }
   ovCache = { key, stats };
   return stats;
@@ -286,7 +302,7 @@ function renderOverview() {
   };
   const head = syn ? ["Stationary: false alarms", "Abrupt: detected", "Abrupt: early alarms", "Abrupt: delay",
                       "Gradual: detected", "Gradual: early alarms", "Gradual: delay"]
-                   : ["Alarmed", "In first ten MF steps", "Median first alarm"];
+                   : ["Alarmed", "In first ten MF steps", "Median first alarm", "Episode users: first alarm during episode"];
   let html = `<thead><tr><th class="name">Detector</th><th>Calibration target α (1×)</th><th>θ</th>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>`;
   for (const d of DET) ALPHAS.forEach((a, k) => {
     const s = stats[d + "|" + a];
@@ -307,16 +323,18 @@ function renderOverview() {
         ? cell(d, a, "m", "first10", pct(s.first10, s.n), `${s.first10} of ${s.n} users first alarmed at steps 20-29: opens them`)
         : `<td class="mono">–</td>`;
       html += cell(d, a, "m", "alarm", s.median === null ? "–" : String(s.median), "median step of the first alarm among alarmed users: opens them");
+      html += cell(d, a, "m", "during", `${pct(s.during, s.episodes)} <span style="opacity:.6">of ${s.episodes}</span>`,
+                   `${s.during} of ${s.episodes} users with an episode first alarmed during it: opens the episode grouping`);
     }
     html += "</tr>";
   });
   $("overview").innerHTML = html + "</tbody>";
-  $("ovTitle").textContent = `Overview · ${syn ? "synthetic seed " + DATA.synthetic.seed : "MF candidate seed " + DATA.mf.seed} · threshold scale ${state.scale.toFixed(2)}×`;
+  $("ovTitle").textContent = `Overview · ${DSNAME[state.dataset]} seed ${seedOf()} · threshold scale ${state.scale.toFixed(2)}×`;
   $("focusClear").hidden = !state.focus;
   renderTiming(stats);
   $("ovNote").textContent = syn
     ? "α is the calibration target and holds at threshold scale 1× only; the false-alarm column is the realized rate on this seed. Each cell opens the histories it counts. Delay averages hits only; early alarms count as misses. Alarms are recomputed from rounded series, so a few counts can differ by one from results/synthetic/synthetic_alarm_results_by_seed.csv; pooled results over seeds 5–9 are in synthetic_alarm_results.csv. "
-    : "MF has no known change point, so this compares alarm counts only. Alarms in the first ten MF steps are a description of timing, not evidence that the switch to MF caused them. Each cell opens the histories it counts.";
+    : "MF has no known change point, so this compares alarm counts only. Alarms in the first ten MF steps are a description of timing, not evidence that the switch to MF caused them. An episode is a topic-only description, not ground truth. Each cell opens the histories it counts.";
 }
 function renderTiming(stats) {
   if (hasTruth()) { $("timing").innerHTML = ""; return; }
@@ -347,7 +365,9 @@ function renderTiming(stats) {
 }
 function focusOn(d, a, sc, g) {
   // Overview -> matrix: pick the target, scenario, detector and the group the clicked cell counts.
-  Object.assign(state, { alpha: a, focus: d, groupBy: "focus", group: g, sort: "others", selected: null, audit: null });
+  const episode = EPISODE_GROUPS.includes(g);
+  Object.assign(state, { alpha: a, focus: d, groupBy: episode ? "episode" : "focus", group: g, sort: "others", selected: null, audit: null });
+  if (episode) state.episodes = true;
   if (hasTruth()) state.scenario = sc;
   render();
 }
@@ -371,6 +391,11 @@ function focusGroup(r, f) {
   return a >= 0 && a < r.t ? "early" : a >= r.t && a <= r.t + 39 ? "hit" : "lateno";
 }
 function groupList() {
+  if (state.groupBy === "episode") {
+    const f = DNAME[state.focus];
+    return [["during", `${f} first alarm during episode`], ["before", `${f} first alarm before episode`],
+            ["after", `${f} first alarm after episode`], ["none", `${f} silent (has episode)`], ["noep", "No episode"]];
+  }
   if (state.groupBy !== "focus") return GROUPS[state.groupBy];
   const f = DNAME[state.focus];
   if (!hasTruth()) {
@@ -438,6 +463,10 @@ function drawGrid() {
     const y = i * rowH;
     for (let t = 0; t < 120; t++) { g.fillStyle = cellColor(r, t); g.fillRect(t * colW, y, Math.ceil(colW), rowH - (rowH > 6 ? 1 : 0)); }
     if (state.truth && r.t >= 0) { g.fillStyle = css("--truth"); g.fillRect(r.t * colW - 1, y, 2, rowH); }
+    if (state.episodes && r.ep) {
+      g.strokeStyle = css("--episode"); g.lineWidth = 1.5;
+      g.strokeRect(r.ep[0] * colW + 0.75, y + 0.75, (r.ep[1] - r.ep[0] + 1) * colW - 1.5, Math.max(1, rowH - 1.5));
+    }
     // Alarm ticks: cumulative in the top third of the row, Rolling-10 middle, Rolling-20 bottom.
     DET.forEach((d, k) => { const a = r.alarm[d]; if (a >= 0) { g.fillStyle = fg; g.fillRect(a * colW, y + (k * rowH) / 3, Math.max(2, colW), rowH / 3); } });
     DET.forEach((d, k) => {
@@ -459,6 +488,7 @@ function renderLegend() {
     `<span><span class="sw" style="background:var(--accent)"></span>you judged this row</span>`;
   if (state.truth) html += `<span><span class="sw" style="background:var(--truth)"></span>known change point</span>`;
   if (!hasTruth()) html += `<span><span class="sw" style="background:var(--switch)"></span>switch to MF at step 20${state.ref === "early_mf" ? " · faint: alarms count from 30" : ""}</span>`;
+  if (state.episodes) html += `<span><span class="sw" style="background:transparent;box-shadow:inset 0 0 0 1.5px var(--episode)"></span>narrowing episode (topics only)</span>`;
   if (state.view === "topics") html += `<div class="topics">${TOPIC.map((c, i) => `<span><span class="sw" style="background:${c}"></span>T${i}</span>`).join("")}</div>`;
   else if (state.view === "conc") html += `<span>share of last 10 items in their top 2 topics: 0.2<span class="ramp" style="background:linear-gradient(90deg,var(--heat-mid),var(--conc-high))"></span>1.0</span>`;
   else html += `<span>${DNAME[state.focus || "r10"]} ÷ its reference value: 0.5<span class="ramp" style="background:linear-gradient(90deg,var(--heat-low),var(--heat-mid),var(--heat-high))"></span>1.5</span>`;
@@ -473,13 +503,19 @@ function renderDetail() {
   if (!r) { $("detailTitle").textContent = "Select a row"; $("detailHint").hidden = false; $("chart").innerHTML = ""; $("verdicts").innerHTML = ""; return; }
   $("detailHint").hidden = true;
   const [refIdx, start] = REFS[state.ref];
-  $("detailTitle").textContent = !hasTruth() ? `MF seed ${DATA.mf.seed} · user ${r.user}`
+  $("detailTitle").textContent = !hasTruth() ? `${DSNAME[state.dataset]} seed ${seedOf()} · user ${r.user}` +
+      (state.episodes ? (r.ep ? ` · episode at steps ${r.ep[0]}–${r.ep[1]}` : " · no episode") : "")
     : state.truth ? `${r.id} · ${SC[r.sc]}${r.t >= 0 ? " · change at step " + r.t : ""}` : `User ${r.user} · scenario hidden`;
   const W = 520, H = 230, L = 34, R = 8, top = 8, plotH = 150, stripY = 172, lo = 0.4, hi = 1.4;
   const x = (t) => L + (t / 119) * (W - L - R);
   const y = (v) => top + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * plotH;
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Diversity relative to the reference, with thresholds and topics">`;
   for (const v of [0.6, 0.8, 1.0, 1.2]) svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="4" y="${y(v) + 3}">${v.toFixed(1)}</text>`;
+  if (state.episodes && r.ep) {
+    svg += `<rect x="${x(r.ep[0])}" y="${top}" width="${x(r.ep[1] + 1) - x(r.ep[0])}" height="${stripY + 14 - top}" fill="var(--episode)" opacity="0.08"/>` +
+      `<rect x="${x(r.ep[0])}" y="${stripY - 2}" width="${x(r.ep[1] + 1) - x(r.ep[0])}" height="18" fill="none" stroke="var(--episode)" stroke-width="1.5"/>` +
+      `<text x="${x(r.ep[0]) + 3}" y="${top + 10}">episode</text>`;
+  }
   svg += `<line x1="${x(refIdx)}" x2="${x(refIdx)}" y1="${top}" y2="${top + plotH}" stroke="var(--muted)" stroke-dasharray="2 3"/>`;
   if (!hasTruth()) svg += `<line x1="${x(20)}" x2="${x(20)}" y1="${top}" y2="${stripY + 14}" stroke="var(--switch)" stroke-width="1.5"/>`;
   if (state.truth && r.t >= 0) svg += `<line x1="${x(r.t)}" x2="${x(r.t)}" y1="${top}" y2="${stripY + 14}" stroke="var(--truth)" stroke-width="2"/>`;
@@ -534,11 +570,13 @@ function drawAudit() {
 function syncControls() {
   const syn = hasTruth();
   if (!syn) { if (state.groupBy === "truth") state.groupBy = "alarms"; state.truth = false; state.scenario = "all"; if (state.sort === "tstar") state.sort = "conc"; }
-  else if (state.ref !== "startup") state.ref = "startup";
+  else { if (state.ref !== "startup") state.ref = "startup"; state.episodes = false; if (state.groupBy === "episode") state.groupBy = "truth"; }
   // Options that need the overview's selected detector are off until one is picked.
-  if (!state.focus) { if (state.groupBy === "focus") state.groupBy = syn ? "truth" : "alarms"; if (state.sort === "others") state.sort = "conc"; }
+  if (!state.focus) { if (["focus", "episode"].includes(state.groupBy)) state.groupBy = syn ? "truth" : "alarms"; if (state.sort === "others") state.sort = "conc"; }
   $("groupBy").querySelector('[value="truth"]').disabled = !syn;
   $("groupBy").querySelector('[value="focus"]').disabled = !state.focus;
+  $("groupBy").querySelector('[value="episode"]').disabled = syn || !state.focus;
+  $("episodes").disabled = syn; $("episodes").checked = state.episodes;
   const others = $("sort").querySelector('[value="others"]');
   others.disabled = !state.focus;
   others.textContent = !syn || state.scenario === "s" ? "Other detectors differ on alarm" : "Other detectors differ on hit/miss";
@@ -574,6 +612,7 @@ $("overview").addEventListener("click", (e) => { const b = e.target.closest("but
 $("focusClear").onclick = clearFocus;
 $("scale").addEventListener("input", (e) => { state.scale = +e.target.value; $("scaleOut").textContent = state.scale.toFixed(2) + "×"; state.audit = null; render(); });
 $("truth").addEventListener("change", (e) => { state.truth = e.target.checked; render(); });
+$("episodes").addEventListener("change", (e) => { state.episodes = e.target.checked; render(); });
 $("auditBtn").onclick = drawAudit;
 $("wholeBtn").onclick = () => { state.audit = null; render(); };
 for (const k of ["n", "s", "u"]) $("flag-" + k).onclick = () => setFlag(k);
@@ -584,7 +623,8 @@ $("grid").addEventListener("mousemove", (ev) => {
   const r = rowAt(ev); if (!r) return;
   const rect = $("grid").getBoundingClientRect(), step = Math.min(119, Math.max(0, Math.floor(((ev.clientX - rect.left) / (rect.width - 30)) * 120)));
   const alarms = DET.map((d) => `${DNAME[d]} ${r.alarm[d] >= 0 ? r.alarm[d] : "–"}`).join(" · ");
-  $("status").textContent = `user ${r.user}${state.truth ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms} · concentration rise ${r.concRise.toFixed(2)} · atypicality ${r.atyp.toFixed(3)}`;
+  const episode = state.episodes ? (r.ep ? ` · episode ${r.ep[0]}–${r.ep[1]}` : " · no episode") : "";
+  $("status").textContent = `user ${r.user}${state.truth ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms}${episode} · concentration rise ${r.concRise.toFixed(2)} · atypicality ${r.atyp.toFixed(3)}`;
 });
 window.addEventListener("resize", () => drawGrid());
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
@@ -594,6 +634,9 @@ if (!DATA) {
 } else {
   sets.synthetic = DATA.synthetic.records.map(prepare);
   sets.mf = DATA.mf.records.map((r) => ({ ...prepare(r), sc: "m" }));
+  // The repeats-allowed MF run is optional; without it, its dataset option is removed.
+  if (DATA.mf_repeats) sets.mf_repeats = DATA.mf_repeats.records.map((r) => ({ ...prepare(r), sc: "m" }));
+  else $("dataset").querySelector('[value="mf_repeats"]').remove();
   render();
 }
 </script>

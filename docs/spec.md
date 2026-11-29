@@ -74,7 +74,7 @@ The definitions below must not change after results are seen.
 | Threshold calibration (`stationary` only) | 0–4 | Implemented |
 | Evaluation | 5–9 | Implemented; used only for final evaluation |
 | *k* pilot and development examples | 100 and above, never 0–9 | Agreed |
-| MF application case | 123 | Proposed; one seed, because MF is a qualitative application (§7). 123–127 were used for the superseded original configuration |
+| MF application case | 123 | Proposed; one seed, because MF is a qualitative application (§7). 123–127 were used for the superseded original configuration. The repeats-allowed comparison in §7 uses the same seed, so both runs share users, items and startup |
 | MF candidate development | 128 and 133 (simulation), 130 (quality cohort), 134 (arrival stream) | Used to choose the candidate configuration in §7; never used for MF results |
 
 Report the seeds with every result.
@@ -91,6 +91,9 @@ Report the seeds with every result.
 - **Proposed: candidate configuration**, used by the current visualization data. See [docs/mf_pipeline_experiment.md](mf_pipeline_experiment.md).
   - Model: `InterleavedImplicitMF` from `src/mf_checked.py`, with 20 latent factors.
   - Each MF slate holds 8 ranked MF items and 2 items drawn uniformly from the other eligible items.
+- **Proposed: repeats-allowed comparison** (added on November 29, 2026, for the presentation; `scripts/run_mf_experiment.py --policies candidate_repeats`): the candidate configuration with one change: after the 20 startup steps, slates may include and users may consume items they have already consumed. Startup never repeats, so its 20 steps equal the candidate run's.
+  - Why: it shows the shape of narrowing when nothing runs out, next to the candidate run, where nothing is consumed twice.
+  - It is a comparison for the MF application case only. It changes no synthetic result and no MF threshold.
 - **Original configuration**: `CheckedImplicitMF` with 10 latent factors and slates of 10 ranked items.
   - Its late top-ten ranking fell below a Random slate, so it did not act as a working recommender in the second half of the run.
   - Its results were removed. `scripts/run_mf_experiment.py --policies baseline` still runs it for comparison.
@@ -104,6 +107,10 @@ Report the seeds with every result.
 - **Proposed: one seed.** MF is a qualitative application. It shows whether behaviors seen in the synthetic experiment appear, and whether new forms of narrowing appear. It does not estimate stable rates, so it uses one seed (123). Report MF percentages as describing that seed only.
 - **Proposed**: θ for each detector and α is taken from the synthetic calibration in §4, not recalibrated on MF histories.
 - **Proposed: twenty-step narrowing diagnostic.** Each item's main topic is its largest actual attribute. A user counts as narrowing if, at some point in the 100 MF steps, all items consumed in 20 consecutive steps have main topics within one fixed set of one or two topics. The first such window gives an observed start, and its 20th step is the confirmation. This is a descriptive diagnostic, not ground truth, and it is reported separately for the user's own two favorite topics.
+- **Proposed: narrowing episode and alarm timing** (added on November 29, 2026, before any detector was compared on episodes; implemented in `scripts/export_vis_data.py` and the prototype).
+  - The **episode** of a user is the first twenty-step window above, extended step by step while the main topics consumed since its start still number at most two. Its `start` is the window's first index and its `end` the last index of the extended run, so `end` ≥ `start` + 19. Users without such a window have no episode.
+  - For a detector, reference and threshold, the first alarm is **before** the episode if it falls before `start`, **during** it if in [`start`, `end`], **after** it if later, and **none** without an alarm.
+  - Like the diagnostic, an episode is descriptive. It uses topics only, never the diversity series, so it does not share a definition with the detectors. Report these counts for seed 123 only.
 
 ## 8. Data files for the visualization (Implemented: `scripts/export_vis_data.py`, checked by `scripts/check_export.py`)
 
@@ -112,6 +119,8 @@ Generated files go in `data/` and are not committed; commit only the export scri
 - **`summary.json`**: an array with one object per row of the synthetic results table in §5, using the same field names. Missing delays are `null`.
 - **`synthetic.json`**: users from one evaluation seed, all three scenarios.
 - **`mf.json`**: users from one MF seed, simulated with the candidate configuration in §7.
+- **Proposed: `mf_repeats.json`**: the same users from the repeats-allowed comparison in §7. Its ids use `mfr<seed>-u<user, 4 digits>`.
+- **Proposed**: MF records in both files carry `episode`, either `null` or `{"start", "end", "topics"}` as defined in §7, with `topics` the sorted main topics of the episode.
 
 Both per-user files are arrays of records. In this example, the strings in arrays stand for omitted values:
 
