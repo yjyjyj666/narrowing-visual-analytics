@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Detector Triage</title>
 <style>
-/* Layout: control strip and overview on top. Clicking an overview number shows group cards and the user-by-step matrix; an opened history replaces the matrix at full width. */
+/* Layout: the overview on top, with the dataset picker and threshold slider in its header. Clicking an overview number shows group cards and the user-by-step matrix; an opened history replaces the matrix at full width. */
 :root {
   --bg: #f6f7f5; --surface: #ffffff; --fg: #1d2421; --muted: #5d6863; --line: #d9ddd9;
   --accent: #0f766e; --ok: #2f7d4f; --bad: #b42318; --truth: #d6336c; --switch: #7048e8;
@@ -25,7 +25,6 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sa
 h1 { font-size: 22px; font-weight: 600; margin: 0; }
 .lede { color: var(--muted); margin: 4px 0 0; max-width: 85ch; }
 .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: end; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
 .field { display: grid; gap: 4px; }
 .field > span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
 select, button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 9px; }
@@ -34,7 +33,8 @@ button { cursor: pointer; }
 button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input[type=range] { accent-color: var(--accent); width: 140px; }
-.check { display: flex; gap: 6px; align-items: center; padding-bottom: 5px; }
+.check { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.title { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .groups { display: flex; flex-wrap: wrap; gap: 8px; }
 .group { text-align: left; display: grid; gap: 2px; padding: 8px 12px; min-width: 190px; background: var(--surface); }
 .group b { font-weight: 600; }
@@ -76,15 +76,11 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
     <p class="lede">A prototype for seeing where diversity detectors go wrong. The <b>overview</b> compares the detectors at a 10% false-alarm target; click a number to list the users it counts in the <b>matrix</b>, where each row is one user and each column one step (0-based); click a row to open its <b>history</b>, which takes the matrix's place until you go back. <b>Synthetic</b> histories have a known change point (pink). <b>MF</b> histories have none; their narrowing periods are a topic-based flag of where to look.</p>
   </header>
 
-  <section class="controls" aria-label="Controls">
-    <label class="field"><span>Data</span>
-      <select id="dataset"><option value="synthetic">Synthetic (seed 5)</option><option value="mf">MF candidate (seed 123)</option><option value="mf_repeats">MF, repeats allowed (seed 123)</option></select></label>
-    <label class="check"><input id="episodes" type="checkbox"><span>Show narrowing periods (MF)</span></label>
-  </section>
-
   <section class="panel" aria-label="Overview">
     <div class="bar">
-      <h2 id="ovTitle">Overview</h2>
+      <span class="title"><h2>Overview</h2>
+        <select id="dataset" aria-label="Data"><option value="synthetic">Synthetic (seed 5)</option><option value="mf">MF candidate (seed 123)</option><option value="mf_repeats">MF, repeats allowed (seed 123)</option></select>
+        <span class="note" id="ovSub"></span></span>
       <span class="bar">
         <label class="field"><span>Threshold scale <output id="scaleOut" class="mono">1.00×</output></span>
           <input id="scale" type="range" min="0.5" max="1.5" step="0.05" value="1"></label>
@@ -101,6 +97,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
     <section class="panel" id="matrixPanel" aria-label="Histories" hidden>
       <div class="bar">
         <h2 id="listTitle">Histories</h2>
+        <label class="check mfOnly"><input id="episodes" type="checkbox"><span>Show narrowing periods</span></label>
       </div>
       <div class="legend" id="legend"></div>
       <div class="scroller" id="scroller"><canvas id="grid" height="200"></canvas></div>
@@ -113,8 +110,9 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
       </div>
       <div class="bar">
         <h2 id="detailTitle"></h2>
+        <span class="bar"><label class="check mfOnly"><input id="episodes2" type="checkbox"><span>Show narrowing periods</span></label>
         <label class="field"><span>Threshold scale <output id="scaleOut2" class="mono">1.00×</output></span>
-          <input id="scale2" type="range" min="0.5" max="1.5" step="0.05" value="1"></label>
+          <input id="scale2" type="range" min="0.5" max="1.5" step="0.05" value="1"></label></span>
       </div>
       <div id="chart"></div>
       <div class="verdicts" id="verdicts"></div>
@@ -272,8 +270,7 @@ function renderOverview() {
     html += "</tr>";
   }
   $("overview").innerHTML = html + "</tbody>";
-  $("ovTitle").textContent = `Overview · ${DSNAME[state.dataset]} seed ${seedOf()} · 10% false-alarm target` +
-    (startup ? "" : " · reference at step 29");
+  $("ovSub").textContent = "10% false-alarm target" + (startup ? "" : " · reference at step 29");
   $("focusClear").hidden = !state.focus;
   $("ovNote").textContent = "Click a number to list the users it counts. " + (syn
     ? "The 10% target holds at threshold scale 1× only; the false-alarm column is the realized rate on this seed. Delay averages hits only; early alarms count as misses. A few counts can differ by one from results/synthetic/synthetic_alarm_results_by_seed.csv; pooled results over seeds 5–9 are in synthetic_alarm_results.csv."
@@ -430,7 +427,8 @@ function syncControls() {
   // Synthetic data has no narrowing periods and one reference; MF has no scenarios.
   if (hasTruth()) { state.ref = "startup"; state.episodes = false; } else state.scenario = "all";
   $("dataset").value = state.dataset;
-  $("episodes").disabled = hasTruth(); $("episodes").checked = state.episodes;
+  for (const el of document.querySelectorAll(".mfOnly")) el.hidden = hasTruth();
+  for (const id of ["episodes", "episodes2"]) $(id).checked = state.episodes;
 }
 // The matrix and one opened history take turns below the overview; neither shows until a cell is picked.
 function showPanels() {
@@ -482,7 +480,8 @@ $("overview").addEventListener("click", (e) => { const b = e.target.closest("but
 $("focusClear").onclick = clearFocus;
 // The two threshold sliders (overview and history panel) share one state, so dragging either updates both and every view.
 for (const id of ["scale", "scale2"]) $(id).addEventListener("input", (e) => { state.scale = +e.target.value; showScale(); render(); });
-$("episodes").addEventListener("change", (e) => { state.episodes = e.target.checked; render(); });
+// The narrowing-period toggles (matrix and history headers) share one state, like the sliders.
+for (const id of ["episodes", "episodes2"]) $(id).addEventListener("change", (e) => { state.episodes = e.target.checked; render(); });
 function rowAt(ev) { const rect = $("grid").getBoundingClientRect(); return shown[Math.floor((ev.clientY - rect.top) / rowH)]; }
 $("grid").addEventListener("click", (ev) => { const r = rowAt(ev); if (r) openRow(r.id); });
 $("backBtn").onclick = backToMatrix;
