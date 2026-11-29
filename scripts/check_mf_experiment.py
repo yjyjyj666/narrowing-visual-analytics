@@ -1,11 +1,11 @@
-"""Check distinct slates, the Random comparison and the narrowing counts."""
+"""Check distinct slates, repeats after startup, the Random comparison and the narrowing counts."""
 
 from itertools import combinations
 import warnings
 
 import numpy as np
 
-from run_mf_experiment import InterleavedImplicitMF, narrowing_counts, random_maximum_weights
+from run_mf_experiment import InterleavedImplicitMF, allow_repeats, narrowing_counts, random_maximum_weights
 
 
 def check_slate():
@@ -24,6 +24,32 @@ def check_slate():
     slate = model.recommend(random_items_per_iter=2, repeated_items=False)
     eligible = [np.delete(np.arange(num_items), previous) for previous in first_choice]
     np.testing.assert_array_equal(np.sort(slate, axis=1), eligible)
+
+
+def check_repeats_after_startup():
+    # With 11 items, one startup choice per user and repeats allowed again, a full slate of
+    # 8 ranked + 2 Random items must be 10 distinct valid items drawn from all 11, and over
+    # many draws the startup choice must appear: it is eligible again.
+    num_items = 11
+    users = np.eye(2)
+    values = np.linspace(0.0, 1.0, num_items)
+    model = InterleavedImplicitMF(
+        num_users=len(users), num_items=num_items, num_latent_factors=2,
+        actual_user_representation=users, actual_item_representation=np.stack((values, 1.0 - values)),
+        num_items_per_iter=10, seed=139,
+    )
+    model.run(1, startup=True, repeated_items=False, no_new_items=True)
+    first_choice = model.interactions.copy()
+    assert (model.indices < 0).sum() == len(users)
+    allow_repeats(model)
+    np.testing.assert_array_equal(model.indices, np.tile(np.arange(num_items), (len(users), 1)))
+    seen_again = np.zeros(len(users), dtype=bool)
+    for _ in range(20):
+        slate = model.recommend(random_items_per_iter=2, repeated_items=True)
+        assert slate.shape == (len(users), 10) and ((0 <= slate) & (slate < num_items)).all()
+        assert all(len(set(row)) == 10 for row in slate)
+        seen_again |= (slate == first_choice[:, None]).any(axis=1)
+    assert seen_again.all()
 
 
 def check_random_expectation():
@@ -46,6 +72,7 @@ if __name__ == '__main__':
     warnings.filterwarnings('ignore', category=FutureWarning)
     warnings.filterwarnings('ignore', message='No measurements are currently defined')
     check_slate()
+    check_repeats_after_startup()
     check_random_expectation()
     check_narrowing()
-    print('PASS: distinct eligible slates, exact Random expectation and twenty-step narrowing')
+    print('PASS: distinct eligible slates, repeats after startup, exact Random expectation and twenty-step narrowing')

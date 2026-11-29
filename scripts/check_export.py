@@ -2,12 +2,14 @@
 
 Runs on data/ by default; pass data/sample to check the committed sample. Alarms are
 recomputed from each record's own series with a plain loop, and the synthetic
-seed's hits and false alarms are compared with the per-seed results table.
+seed's hits and false alarms are compared with the per-seed results table. MF
+episodes (spec §7) are recomputed from each record's topics by brute force.
 """
 import argparse
 import csv
 import json
 import math
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -61,13 +63,30 @@ def alarm_matches(exported, values, reference, start, theta):
             and (run_start == start or not surely[run_start - 1]))
 
 
+def brute_force_episode(topics):
+    """Spec §7 episode, written differently from the exporter: test every window start
+    from 20, and take the longest run from the first qualifying start within two topics."""
+    for start in range(20, STEPS - 19):
+        if len(set(topics[start:start + 20])) <= 2:
+            end = max(e for e in range(start + 19, STEPS) if len(set(topics[start:e + 1])) <= 2)
+            return {"start": start, "end": end, "topics": sorted(set(topics[start:end + 1]))}
+    return None
+
+
 def check_record(record, theta, source):
     # Step 1: fields and shapes.
-    assert record["scenario"] in (("stationary", "abrupt", "gradual") if source == "synthetic" else ("mf",))
+    is_mf = source != "synthetic"
+    assert record["scenario"] in (("mf",) if is_mf else ("stationary", "abrupt", "gradual"))
     assert len(record["topics"]) == STEPS and all(0 <= t < 20 for t in record["topics"])
     assert ("favorite_topics" in record) == (source == "synthetic")
     assert (record["t_star"] is None) == (record["scenario"] in ("stationary", "mf"))
-    references = ("startup",) if source == "synthetic" else ("startup", "early_mf")
+    references = ("startup", "early_mf") if is_mf else ("startup",)
+    # MF ids name their run; episodes exist on MF records only and follow from the topics.
+    pattern = {"synthetic": r"s\d+-u\d{4}-[a-z]+", "mf": r"mf\d+-u\d{4}", "mf_repeats": r"mfr\d+-u\d{4}"}[source]
+    assert re.fullmatch(pattern, record["id"]), record["id"]
+    assert ("episode" in record) == is_mf
+    if is_mf:
+        assert record["episode"] == brute_force_episode(record["topics"]), record["id"]
     assert tuple(record["alarms"]) == references and tuple(record["reference"]) == references
     # Step 2: null exactly where a series is undefined.
     for name, first in FIRST_DEFINED.items():
@@ -119,7 +138,7 @@ def main():
     print(f"summary.json: {len(summary)} rows match the results table")
 
     ids = set()
-    for source in ("synthetic", "mf"):
+    for source in ("synthetic", "mf", "mf_repeats"):
         path = args.folder / f"{source}.json"
         if not path.exists():
             print(f"{path.name}: not present, skipped")
@@ -130,6 +149,8 @@ def main():
             assert record["id"] not in ids, record["id"]
             ids.add(record["id"])
         message = f"{path.name}: {len(records)} records pass schema and alarm checks"
+        if source != "synthetic":
+            message += f"; {sum(r['episode'] is not None for r in records)} episodes reproduced"
         if source == "synthetic" and len(records) == 1500:
             message += f"; {check_against_table(records, theta)} per-seed table rows reproduced"
         print(message)

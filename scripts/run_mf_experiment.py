@@ -1,4 +1,8 @@
-"""Reproduce the baseline, candidate and Random T-RECS development runs."""
+"""Reproduce the baseline, candidate and Random T-RECS development runs.
+
+`candidate_repeats` is the candidate model with repeated consumption allowed during the
+MF steps (docs/spec.md §7, Proposed). Its random startup is identical to the candidate's.
+"""
 
 import argparse
 from copy import deepcopy
@@ -18,7 +22,10 @@ USERS, ITEMS, TOPICS = 500, 2000, 20
 SLATE_SIZE, STARTUP_STEPS, EVALUATION_STEPS = 10, 20, 100
 ALS_ITERATIONS, ALS_WEIGHT, ALS_REGULARIZATION = 20, 40, 0.1
 COHORT_SEED, COHORT_SIZE, NARROWING_WINDOW = 130, 10, 20
-POLICIES = {'baseline': (10, 0), 'candidate': (20, 2), 'random': (0, SLATE_SIZE)}
+POLICIES = {'baseline': (10, 0), 'candidate': (20, 2), 'random': (0, SLATE_SIZE), 'candidate_repeats': (20, 2)}
+# Policies that may show and consume an item the user has already consumed, after startup only.
+REPEAT_POLICIES = {'candidate_repeats'}
+DEFAULT_POLICIES = ('baseline', 'candidate', 'random')
 
 
 def random_maximum_weights(pool_size):
@@ -46,9 +53,20 @@ def narrowing_counts(topic_history, favorite_topics):
     }
 
 
+def allow_repeats(model):
+    """Make every item eligible again for every user.
+
+    T-RECS marks consumed items with -1 in `indices` only while repeats are off, and reads
+    `indices` as the eligible pool either way. The repeats policy starts without repeats, so it
+    calls this once before its first MF step.
+    """
+    model.indices[:] = np.arange(model.num_items)
+
+
 def simulate(seed, policy):
     factors, random_slots = POLICIES[policy]
     has_mf = factors > 0
+    repeats = policy in REPEAT_POLICIES
 
     # Separate the true profiles from the latent factors MF learns from interactions.
     rng = np.random.default_rng(seed)
@@ -77,13 +95,18 @@ def simulate(seed, policy):
 
     for step in range(step_count):
         startup = step < STARTUP_STEPS
+        if repeats and step == STARTUP_STEPS:
+            assert (model.indices < 0).sum() == USERS * STARTUP_STEPS
+            allow_repeats(model)
         if not startup and has_mf:
             # Measure the learned ordering without changing the actual draws.
             rng_state = deepcopy(model.random_state.bit_generator.state)
-            pure_slate = model.recommend(repeated_items=False)[cohort]
+            pure_slate = model.recommend(repeated_items=repeats)[cohort]
             model.random_state.bit_generator.state = rng_state
 
-        model.run(1, startup=startup or not has_mf, reset_interactions=False, repeated_items=False,
+        # Startup never repeats, so every policy shares the same 20 random steps.
+        model.run(1, startup=startup or not has_mf, reset_interactions=False,
+                  repeated_items=repeats and not startup,
                   random_items_per_iter=random_slots if not startup and has_mf else 0, no_new_items=True)
         chosen, shown = model.interactions, model.items_shown
         histories[:, step] = chosen
@@ -91,7 +114,8 @@ def simulate(seed, policy):
 
         # Check eligibility and independently verify the actual user choice.
         assert np.all((0 <= shown) & (shown < ITEMS))
-        assert not consumed[rows[:, None], shown].any()
+        if not (repeats and not startup):
+            assert not consumed[rows[:, None], shown].any()
         assert np.all(np.diff(np.sort(shown, axis=1), axis=1) > 0)
         assert np.all((shown == chosen[:, None]).any(axis=1))
         np.testing.assert_allclose(truth[rows, chosen], truth[rows[:, None], shown].max(axis=1))
@@ -100,7 +124,8 @@ def simulate(seed, policy):
         if not startup:
             # Compare with uniform slates from each user's eligible pool before consumption.
             index = step - STARTUP_STEPS
-            eligible = truth[cohort][~consumed[cohort]].reshape(len(cohort), -1)
+            # With repeats every item stays eligible; otherwise only unconsumed items are.
+            eligible = truth[cohort] if repeats else truth[cohort][~consumed[cohort]].reshape(len(cohort), -1)
             quality['chosen_item_match'][index] = truth[cohort, chosen[cohort]]
             quality['random_slate_match'][index] = eligible.mean(axis=1)
             quality['random_best_item_match'][index] = (
@@ -115,6 +140,7 @@ def simulate(seed, policy):
 
     # Record raw histories with the existing exporter keys and enough provenance to compare runs.
     configuration = dict(seed=seed, policy=policy, latent_factors=factors, exploration_slots=random_slots,
+                         repeated_items_after_startup=repeats,
                          iterations=ALS_ITERATIONS, weight=ALS_WEIGHT, regularization=ALS_REGULARIZATION,
                          startup_steps=STARTUP_STEPS, evaluation_steps=EVALUATION_STEPS,
                          cohort_seed=COHORT_SEED, narrowing_window=NARROWING_WINDOW)
@@ -135,7 +161,7 @@ def simulate(seed, policy):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--seeds', type=int, nargs='+', required=True)
-    parser.add_argument('--policies', choices=POLICIES, nargs='+', default=list(POLICIES))
+    parser.add_argument('--policies', choices=POLICIES, nargs='+', default=list(DEFAULT_POLICIES))
     parser.add_argument('--output-dir', type=Path, required=True)
     args = parser.parse_args()
     if any(not 100 <= seed <= np.iinfo(np.uint32).max for seed in args.seeds):
