@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Detector Triage</title>
 <style>
-/* Layout: control strip on top, user-by-step canvas on the left, one user's detail on the right; stacks below 900px. */
+/* Layout: control strip, overview and group cards on top; below them the user-by-step matrix, which an opened history replaces at full width. */
 :root {
   --bg: #f6f7f5; --surface: #ffffff; --fg: #1d2421; --muted: #5d6863; --line: #d9ddd9;
   --accent: #0f766e; --ok: #2f7d4f; --bad: #b42318; --truth: #d6336c; --switch: #7048e8;
@@ -39,12 +39,11 @@ input[type=range] { accent-color: var(--accent); width: 140px; }
 .group { text-align: left; display: grid; gap: 2px; padding: 8px 12px; min-width: 190px; background: var(--surface); }
 .group b { font-weight: 600; }
 .group small { color: var(--muted); font-family: var(--mono); font-size: 11px; }
-.main { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-@media (max-width: 900px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.main { display: grid; gap: 14px; }
 .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; min-width: 0; display: grid; gap: 10px; }
 .panel h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.panel[hidden] { display: none; }
 .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
-.audit { font-size: 12px; padding: 6px 10px; border-radius: 6px; border: 1px dashed var(--accent); color: var(--fg); }
 .scroller { max-height: 560px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
 canvas { display: block; width: 100%; cursor: crosshair; }
 .status { font-size: 12px; color: var(--muted); min-height: 18px; }
@@ -57,7 +56,6 @@ canvas { display: block; width: 100%; cursor: crosshair; }
 .verdict b { display: block; font-weight: 600; }
 .pill { display: inline-block; font-size: 11px; font-family: var(--mono); padding: 1px 6px; border-radius: 999px; border: 1px solid currentColor; }
 .ok { color: var(--ok); } .bad { color: var(--bad); }
-.flags { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .note { font-size: 12px; color: var(--muted); margin: 0; }
 .ovwrap { overflow-x: auto; }
 table.ov { border-collapse: collapse; font-size: 12px; width: 100%; }
@@ -77,7 +75,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
 <div class="wrap">
   <header>
     <h1>Detector Triage</h1>
-    <p class="lede">A rough prototype for finding where diversity detectors go wrong. Three linked views: the <b>overview</b> compares the detectors; click one of its cells to list that detector's histories in the <b>matrix</b>, where each row is one consumption history and each column one step (0-based); click a row to open its <b>history</b>. <b>Synthetic</b> histories have a known change point, so you can check yourself against the truth. <b>MF</b> histories have none: only disagreements are certain to contain an error, so agreeing groups are sorted to put the likeliest shared errors first, and a random audit sample estimates how many there are.</p>
+    <p class="lede">A rough prototype for finding where diversity detectors go wrong. Three linked views: the <b>overview</b> compares the detectors; click one of its cells to list that detector's histories in the <b>matrix</b>, where each row is one consumption history and each column one step (0-based); click a row to open its <b>history</b>, which takes the matrix's place until you go back. <b>Synthetic</b> histories have a known change point, so you can check yourself against the truth. <b>MF</b> histories have none: only disagreements are certain to contain an error, so agreeing groups are sorted to put the likeliest shared errors first.</p>
   </header>
 
   <section class="controls" aria-label="Controls">
@@ -122,32 +120,29 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
   <div class="groups" id="groups" role="group" aria-label="Groups"></div>
 
   <div class="main">
-    <section class="panel" aria-label="Histories">
+    <section class="panel" id="matrixPanel" aria-label="Histories">
       <div class="bar">
         <h2 id="listTitle">Histories</h2>
-        <span><button id="auditBtn">Draw 20 at random</button> <button id="wholeBtn" hidden>Show whole group</button></span>
       </div>
-      <div class="audit" id="auditNote" hidden></div>
       <div class="legend" id="legend"></div>
       <div class="scroller" id="scroller"><canvas id="grid" height="200"></canvas></div>
       <div class="status mono" id="status">Loading data…</div>
     </section>
-    <section class="panel" aria-label="Selected history">
-      <h2 id="detailTitle">Select a row</h2>
-      <p class="note" id="detailHint">Click a row on the left to see its three diversity series relative to the reference, each detector's threshold, and the topics consumed.</p>
+    <section class="panel" id="detailPanel" aria-label="Selected history" hidden>
+      <div class="bar">
+        <span><button id="backBtn">← Back to matrix</button> <span class="note mono" id="detailPos"></span></span>
+        <span><button id="prevBtn">‹ Previous</button> <button id="nextBtn">Next ›</button></span>
+      </div>
+      <div class="bar">
+        <h2 id="detailTitle"></h2>
+        <label class="field"><span>Threshold scale <output id="scaleOut2" class="mono">1.00×</output></span>
+          <input id="scale2" type="range" min="0.5" max="1.5" step="0.05" value="1"></label>
+      </div>
       <div id="chart"></div>
       <div class="verdicts" id="verdicts"></div>
-      <div class="flags" id="flags" hidden>
-        <span class="note">Your judgment:</span>
-        <button id="flag-n">Looks narrowed</button>
-        <button id="flag-s">Looks stable</button>
-        <button id="flag-u">Can't tell</button>
-        <button id="flag-x">Clear</button>
-      </div>
-      <p class="note mono" id="flagSummary"></p>
     </section>
   </div>
-  <p class="note">Alarms are recomputed in the page from series rounded to 4 decimals, with thresholds from the synthetic calibration (seeds 0–4) times the threshold scale, so a few may differ from the published tables. Recent topic concentration is the share of the last 10 items held by their two most frequent topics; its rise compares steps 90–119 with the 10 steps ending at the reference. It uses neither the diversity measure nor the user's preferences. An MF narrowing episode (docs/spec.md §7) starts with the first 20 consecutive MF steps whose items have at most two main topics and lasts while the topics since its start stay at two or fewer; it uses topics only, never the diversity series, and is a description, not ground truth. Your judgments are saved in this browser only.</p>
+  <p class="note">Alarms are recomputed in the page from series rounded to 4 decimals, with thresholds from the synthetic calibration (seeds 0–4) times the threshold scale, so a few may differ from the published tables. Recent topic concentration is the share of the last 10 items held by their two most frequent topics; its rise compares steps 90–119 with the 10 steps ending at the reference. It uses neither the diversity measure nor the user's preferences. An MF narrowing episode (docs/spec.md §7) starts with the first 20 consecutive MF steps whose items have at most two main topics and lasts while the topics since its start stay at two or fewer; it uses topics only, never the diversity series, and is a description, not ground truth.</p>
 </div>
 
 <script src="../data/triage_data.js"></script>
@@ -164,14 +159,12 @@ const DSNAME = { synthetic: "synthetic", mf: "MF candidate", mf_repeats: "MF, re
 const EPISODE_GROUPS = ["during", "before", "after", "none", "noep"];
 // Reference name -> [reference index, first index at which an alarm can fire] (docs/spec.md §7).
 const REFS = { startup: [19, 20], early_mf: [29, 30] };
-const AUDIT_SIZE = 20, AUDIT_SEED = 2026;
 const $ = (id) => document.getElementById(id);
 const ALPHAS = ["0.05", "0.10", "0.20"];
 // focus: the detector picked in the overview, or null; it drives the "focus" grouping and the "others" sort.
 const state = { dataset: "synthetic", groupBy: "truth", ref: "startup", alpha: "0.10", scale: 1, scenario: "all",
-                sort: "conc", view: "conc", truth: false, episodes: false, group: "allwrong", selected: null, audit: null, focus: null };
-let DATA = window.TRIAGE_DATA, sets = {}, rows = [], shown = [], rowH = 6, flags = {};
-try { flags = JSON.parse(localStorage.getItem("triage-flags") || "{}"); } catch (e) { flags = {}; }
+                sort: "conc", view: "conc", truth: false, episodes: false, group: "allwrong", selected: null, focus: null };
+let DATA = window.TRIAGE_DATA, sets = {}, rows = [], shown = [], rowH = 6, listLabel = "", lastOpened = null;
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
 function hexToRgb(h) { const n = parseInt(h.replace("#", ""), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
@@ -366,18 +359,18 @@ function renderTiming(stats) {
 function focusOn(d, a, sc, g) {
   // Overview -> matrix: pick the target, scenario, detector and the group the clicked cell counts.
   const episode = EPISODE_GROUPS.includes(g);
-  Object.assign(state, { alpha: a, focus: d, groupBy: episode ? "episode" : "focus", group: g, sort: "others", selected: null, audit: null });
+  Object.assign(state, { alpha: a, focus: d, groupBy: episode ? "episode" : "focus", group: g, sort: "others", selected: null });
   if (episode) state.episodes = true;
   if (hasTruth()) state.scenario = sc;
   render();
 }
 function clearFocus() {
-  Object.assign(state, { focus: null, groupBy: hasTruth() ? "truth" : "alarms", selected: null, audit: null });
+  Object.assign(state, { focus: null, groupBy: hasTruth() ? "truth" : "alarms", selected: null });
   if (state.sort === "others") state.sort = "conc";
   render();
 }
 
-// Step 4b: group buttons, with each group's tally of your judgments.
+// Step 4b: group buttons.
 const GROUPS = {
   truth: [["disagree", "Detectors disagree"], ["allwrong", "All three wrong"], ["allright", "All three right"]],
   alarms: [["disagree", "Detectors disagree"], ["noalarm", "No detector alarms"], ["allalarm", "All three alarm"]],
@@ -411,11 +404,6 @@ function groupList() {
 // Whether a history belongs to a group card; first10 overlaps alarm, every other group is a partition.
 const inGroup = (r, key) => (key === "first10" ? r.group === "alarm" && r.first10 : r.group === key);
 const inView = (r, key) => inGroup(r, key) && (state.scenario === "all" || r.sc === state.scenario);
-function tally(members) {
-  const c = { n: 0, s: 0, u: 0 };
-  for (const r of members) if (flags[r.id]) c[flags[r.id]]++;
-  return c;
-}
 function renderGroups() {
   const list = groupList();
   if (!list.some(([k]) => k === state.group)) state.group = list[0][0];
@@ -424,13 +412,11 @@ function renderGroups() {
     // Count within the scenario filter, so a card agrees with the matrix it opens.
     const members = rows.filter((r) => inView(r, key));
     const by = (c) => members.filter((r) => r.sc === c).length;
-    const t = tally(members);
     const b = document.createElement("button");
     b.className = "group"; b.setAttribute("aria-pressed", String(state.group === key));
     b.innerHTML = `<b>${label}</b><span class="mono">${members.length} histories</span>` +
-      (hasTruth() && (state.truth || state.groupBy === "truth") ? `<small>stationary ${by("s")} · abrupt ${by("a")} · gradual ${by("g")}</small>` : "") +
-      `<small>judged: ${t.n} narrowed · ${t.s} stable · ${t.u} unsure</small>`;
-    b.onclick = () => { state.group = key; state.selected = null; state.audit = null; render(); };
+      (hasTruth() && (state.truth || state.groupBy === "truth") ? `<small>stationary ${by("s")} · abrupt ${by("a")} · gradual ${by("g")}</small>` : "");
+    b.onclick = () => { state.group = key; state.selected = null; render(); };
     $("groups").appendChild(b);
   }
 }
@@ -450,6 +436,7 @@ function cellColor(r, t) {
   return x < 1 ? mix(mid, css("--heat-low"), Math.min(1, (1 - x) / 0.5)) : mix(mid, css("--heat-high"), Math.min(1, (x - 1) / 0.5));
 }
 function drawGrid() {
+  if ($("matrixPanel").hidden) return;
   const canvas = $("grid"), width = $("scroller").clientWidth, n = shown.length;
   rowH = Math.max(5, Math.min(16, Math.floor(520 / Math.max(n, 1))));
   const statusW = 30, colW = (width - statusW) / 120, height = Math.max(rowH * n, 40);
@@ -473,8 +460,7 @@ function drawGrid() {
       g.fillStyle = state.truth ? (r.ok[d] ? css("--ok") : css("--bad")) : (r.alarm[d] >= 0 ? fg : css("--heat-mid"));
       g.fillRect(width - statusW + 3 + k * 9, y + 1, 7, Math.max(2, rowH - 2));
     });
-    if (flags[r.id]) { g.fillStyle = css("--accent"); g.fillRect(width - statusW - 4, y, 3, rowH); }
-    if (state.selected === r.id) { g.strokeStyle = css("--accent"); g.lineWidth = 2; g.strokeRect(1, y + 1, width - 2, rowH - 1); }
+    if ((state.selected || lastOpened) === r.id) { g.strokeStyle = css("--accent"); g.lineWidth = 2; g.strokeRect(1, y + 1, width - 2, rowH - 1); }
   });
   // MF: mark the switch from random startup to MF, and the reference step.
   if (!hasTruth()) {
@@ -484,8 +470,7 @@ function drawGrid() {
 }
 function renderLegend() {
   let html = `<span><span class="sw" style="background:var(--fg)"></span>alarm tick: cumulative top · Rolling-10 middle · Rolling-20 bottom third</span>` +
-    `<span>right squares: ${state.truth ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector</span>` +
-    `<span><span class="sw" style="background:var(--accent)"></span>you judged this row</span>`;
+    `<span>right squares: ${state.truth ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector</span>`;
   if (state.truth) html += `<span><span class="sw" style="background:var(--truth)"></span>known change point</span>`;
   if (!hasTruth()) html += `<span><span class="sw" style="background:var(--switch)"></span>switch to MF at step 20${state.ref === "early_mf" ? " · faint: alarms count from 30" : ""}</span>`;
   if (state.episodes) html += `<span><span class="sw" style="background:transparent;box-shadow:inset 0 0 0 1.5px var(--episode)"></span>narrowing episode (topics only)</span>`;
@@ -498,15 +483,16 @@ function renderLegend() {
 // Step 6: the detail view of one history.
 function renderDetail() {
   const r = rows.find((x) => x.id === state.selected);
-  $("flags").hidden = !r;
-  renderFlagSummary();
-  if (!r) { $("detailTitle").textContent = "Select a row"; $("detailHint").hidden = false; $("chart").innerHTML = ""; $("verdicts").innerHTML = ""; return; }
-  $("detailHint").hidden = true;
+  if (!r) { $("chart").innerHTML = ""; $("verdicts").innerHTML = ""; return; }
+  // Where this history sits in the matrix list; a threshold change can move it out of the group.
+  const i = shown.findIndex((x) => x.id === r.id);
+  $("detailPos").textContent = i >= 0 ? `${i + 1} of ${shown.length} · ${listLabel}` : `no longer in "${listLabel}" at this threshold`;
+  $("prevBtn").disabled = i <= 0; $("nextBtn").disabled = i < 0 || i === shown.length - 1;
   const [refIdx, start] = REFS[state.ref];
   $("detailTitle").textContent = !hasTruth() ? `${DSNAME[state.dataset]} seed ${seedOf()} · user ${r.user}` +
       (state.episodes ? (r.ep ? ` · episode at steps ${r.ep[0]}–${r.ep[1]}` : " · no episode") : "")
     : state.truth ? `${r.id} · ${SC[r.sc]}${r.t >= 0 ? " · change at step " + r.t : ""}` : `User ${r.user} · scenario hidden`;
-  const W = 520, H = 230, L = 34, R = 8, top = 8, plotH = 150, stripY = 172, lo = 0.4, hi = 1.4;
+  const W = 1000, H = 320, L = 34, R = 8, top = 8, plotH = 220, stripY = 246, lo = 0.4, hi = 1.4;
   const x = (t) => L + (t / 119) * (W - L - R);
   const y = (v) => top + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * plotH;
   let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Diversity relative to the reference, with thresholds and topics">`;
@@ -536,34 +522,6 @@ function renderDetail() {
     const a = r.alarm[d], verdict = state.truth ? ` <span class="pill ${r.ok[d] ? "ok" : "bad"}">${r.ok[d] ? "right" : "wrong"}</span>` : "";
     return `<div class="verdict"${d === state.focus ? ' style="border-color:var(--accent)"' : ""}><b>${DNAME[d]}</b><span class="mono">${a >= 0 ? "alarm at " + a : "no alarm"}</span>${verdict}<br><span class="note mono">θ = ${thetaOf(d).toFixed(3)}</span></div>`;
   }).join("");
-  for (const k of ["n", "s", "u"]) $("flag-" + k).setAttribute("aria-pressed", String(flags[r.id] === k));
-}
-function renderFlagSummary() {
-  const mine = rows.filter((r) => flags[r.id]);
-  let text = `${mine.length} judged in this dataset`;
-  if (state.truth && mine.length) {
-    const decided = mine.filter((r) => flags[r.id] !== "u");
-    const agree = decided.filter((r) => (flags[r.id] === "n") === (r.sc !== "s")).length;
-    text += ` · ${agree} of ${decided.length} decided judgments match the truth`;
-  }
-  $("flagSummary").textContent = text;
-}
-function setFlag(v) {
-  if (!state.selected) return;
-  if (v) flags[state.selected] = v; else delete flags[state.selected];
-  try { localStorage.setItem("triage-flags", JSON.stringify(flags)); } catch (e) { /* kept in memory only */ }
-  renderGroups(); drawGrid(); renderDetail();
-}
-
-// Step 7: random audit sample: a fixed-seed draw from the current group, so a tally estimates the whole group.
-function rng(seed) { return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
-  t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
-function drawAudit() {
-  const pool = rows.filter((r) => inView(r, state.group)).sort((a, b) => a.user - b.user || a.id.localeCompare(b.id));
-  const rand = rng(AUDIT_SEED), picked = pool.slice();
-  for (let i = picked.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [picked[i], picked[j]] = [picked[j], picked[i]]; }
-  state.audit = { ids: new Set(picked.slice(0, AUDIT_SIZE).map((r) => r.id)), of: pool.length };
-  state.selected = null; render();
 }
 
 // Step 8: controls and rendering.
@@ -585,6 +543,29 @@ function syncControls() {
   for (const id of ["groupBy", "ref", "alpha", "scenario", "sort"]) $(id).value = state[id];
   $("truth").checked = state.truth;
 }
+// Step 8b: the matrix and one opened history take turns in the same space.
+function showPanels() {
+  const open = rows.some((r) => r.id === state.selected);
+  $("matrixPanel").hidden = open; $("detailPanel").hidden = !open;
+}
+function showScale() {
+  for (const id of ["scale", "scale2"]) $(id).value = state.scale;
+  for (const id of ["scaleOut", "scaleOut2"]) $(id).textContent = state.scale.toFixed(2) + "×";
+}
+function openRow(id) {
+  state.selected = lastOpened = id;
+  showPanels(); renderDetail(); writeUrl();
+  $("detailPanel").scrollIntoView({ block: "nearest" });
+}
+function backToMatrix() {
+  state.selected = null;
+  showPanels(); drawGrid(); revealRow(lastOpened); writeUrl();
+}
+// Previous/next follow the matrix order, so stepping matches what the sorted list showed.
+function stepRow(delta) {
+  const next = shown[shown.findIndex((r) => r.id === state.selected) + delta];
+  if (next) openRow(next.id);
+}
 function render() {
   syncControls();
   rows = sets[state.dataset];
@@ -592,34 +573,32 @@ function render() {
   renderOverview();
   renderGroups();
   let list = rows.filter((r) => inView(r, state.group));
-  if (state.audit) list = list.filter((r) => state.audit.ids.has(r.id));
   shown = sortRows(list);
-  const label = groupList().find(([k]) => k === state.group)[1] + (state.scenario !== "all" ? " · " + SC[state.scenario] : "");
-  $("listTitle").textContent = `${label} · ${shown.length} histories`;
-  $("auditNote").hidden = !state.audit; $("wholeBtn").hidden = !state.audit;
-  if (state.audit) $("auditNote").textContent = `Audit sample: ${shown.length} of ${state.audit.of} drawn at random (seed ${AUDIT_SEED}). Judge every row; the group tally then estimates how this group splits. Sorting does not change which rows are in the sample.`;
-  renderLegend(); drawGrid(); renderDetail();
+  listLabel = groupList().find(([k]) => k === state.group)[1] + (state.scenario !== "all" ? " · " + SC[state.scenario] : "");
+  $("listTitle").textContent = `${listLabel} · ${shown.length} histories`;
+  if (!state.selected) lastOpened = null;
+  renderLegend(); showPanels(); drawGrid(); renderDetail();
   $("status").textContent = shown.length ? "Hover a row for details; click to open it." : "";
   writeUrl();
 }
 for (const id of ["dataset", "groupBy", "ref", "alpha", "scenario", "sort", "view"]) $(id).addEventListener("change", (e) => {
   state[id] = e.target.value;
-  if (["dataset", "groupBy", "ref", "alpha", "scenario"].includes(id)) { state.audit = null; state.selected = null; }
+  if (["dataset", "groupBy", "ref", "alpha", "scenario"].includes(id)) { state.selected = null; }
   // A new dataset starts without a selected detector and with its default grouping.
   if (id === "dataset") { state.focus = null; state.groupBy = state.dataset === "synthetic" ? "truth" : "alarms"; }
   render();
 });
 $("overview").addEventListener("click", (e) => { const b = e.target.closest("button[data-d]"); if (b) focusOn(b.dataset.d, b.dataset.a, b.dataset.sc, b.dataset.g); });
 $("focusClear").onclick = clearFocus;
-$("scale").addEventListener("input", (e) => { state.scale = +e.target.value; $("scaleOut").textContent = state.scale.toFixed(2) + "×"; state.audit = null; render(); });
+// The two threshold sliders (control strip and history panel) share one state, so dragging either updates both and every view.
+for (const id of ["scale", "scale2"]) $(id).addEventListener("input", (e) => { state.scale = +e.target.value; showScale(); render(); });
 $("truth").addEventListener("change", (e) => { state.truth = e.target.checked; render(); });
 $("episodes").addEventListener("change", (e) => { state.episodes = e.target.checked; render(); });
-$("auditBtn").onclick = drawAudit;
-$("wholeBtn").onclick = () => { state.audit = null; render(); };
-for (const k of ["n", "s", "u"]) $("flag-" + k).onclick = () => setFlag(k);
-$("flag-x").onclick = () => setFlag(null);
 function rowAt(ev) { const rect = $("grid").getBoundingClientRect(); return shown[Math.floor((ev.clientY - rect.top) / rowH)]; }
-$("grid").addEventListener("click", (ev) => { const r = rowAt(ev); if (r) { state.selected = r.id; drawGrid(); renderDetail(); writeUrl(); } });
+$("grid").addEventListener("click", (ev) => { const r = rowAt(ev); if (r) openRow(r.id); });
+$("backBtn").onclick = backToMatrix;
+$("prevBtn").onclick = () => stepRow(-1);
+$("nextBtn").onclick = () => stepRow(1);
 $("grid").addEventListener("mousemove", (ev) => {
   const r = rowAt(ev); if (!r) return;
   const rect = $("grid").getBoundingClientRect(), step = Math.min(119, Math.max(0, Math.floor(((ev.clientX - rect.left) / (rect.width - 30)) * 120)));
@@ -656,7 +635,7 @@ function readUrl() {
   if (!sets[state.dataset].some((r) => r.id === state.selected)) state.selected = null;
   // The dataset, cell view and scale controls are not set by syncControls, so set them here.
   $("dataset").value = state.dataset; $("view").value = state.view;
-  $("scale").value = state.scale; $("scaleOut").textContent = state.scale.toFixed(2) + "×";
+  showScale();
 }
 function writeUrl() {
   const q = new URLSearchParams();
@@ -668,9 +647,9 @@ function writeUrl() {
   const query = q.toString();
   history.replaceState(null, "", query ? "?" + query : location.pathname);
 }
-// Scroll the matrix so a row opened from a link is visible, not hidden below the fold of a long group.
-function revealSelected() {
-  const i = shown.findIndex((r) => r.id === state.selected);
+// Scroll the matrix so the row just closed is visible, not hidden below the fold of a long group.
+function revealRow(id) {
+  const i = shown.findIndex((r) => r.id === id);
   if (i >= 0) $("scroller").scrollTop = Math.max(0, i * rowH - 120);
 }
 
@@ -683,8 +662,8 @@ if (!DATA) {
   if (DATA.mf_repeats) sets.mf_repeats = DATA.mf_repeats.records.map((r) => ({ ...prepare(r), sc: "m" }));
   else $("dataset").querySelector('[value="mf_repeats"]').remove();
   readUrl();
+  lastOpened = state.selected;
   render();
-  revealSelected();
 }
 </script>
 </body>
