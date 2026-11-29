@@ -73,7 +73,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
 <div class="wrap">
   <header>
     <h1>Detector Triage</h1>
-    <p class="lede">A prototype for seeing where diversity detectors go wrong. The <b>overview</b> compares the detectors at a 10% false-alarm target; click a number to list the users it counts in the <b>matrix</b>, where each row is one user and each column one step (0-based); click a row to open its <b>history</b>, which takes the matrix's place until you go back. <b>Synthetic</b> histories have a known change point (pink). <b>MF</b> histories have none; their narrowing periods are a topic-based flag of where to look.</p>
+    <p class="lede">A prototype for seeing where diversity detectors go wrong. The <b>overview</b> compares the detectors at a 10% false-alarm target; click a number to list the users it counts in the <b>matrix</b>, where each row is one user and each column one step (0-based); click a row to open its <b>history</b>, which takes the matrix's place until you go back. <b>Synthetic</b> histories have a known change point (pink). <b>MF</b> histories have none; their narrowing episodes are a topic-based flag of where to look.</p>
   </header>
 
   <section class="panel" aria-label="Overview">
@@ -97,7 +97,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
     <section class="panel" id="matrixPanel" aria-label="Histories" hidden>
       <div class="bar">
         <h2 id="listTitle">Histories</h2>
-        <label class="check mfOnly"><input id="episodes" type="checkbox"><span>Show narrowing periods</span></label>
+        <label class="check mfOnly"><input id="episodes" type="checkbox"><span>Show narrowing episodes</span></label>
       </div>
       <div class="legend" id="legend"></div>
       <div class="scroller" id="scroller"><canvas id="grid" height="200"></canvas></div>
@@ -110,7 +110,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
       </div>
       <div class="bar">
         <h2 id="detailTitle"></h2>
-        <span class="bar"><label class="check mfOnly"><input id="episodes2" type="checkbox"><span>Show narrowing periods</span></label>
+        <span class="bar"><label class="check mfOnly"><input id="episodes2" type="checkbox"><span>Show narrowing episodes</span></label>
         <label class="field"><span>Threshold scale <output id="scaleOut2" class="mono">1.00×</output></span>
           <input id="scale2" type="range" min="0.5" max="1.5" step="0.05" value="1"></label></span>
       </div>
@@ -118,7 +118,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
       <div class="verdicts" id="verdicts"></div>
     </section>
   </div>
-  <p class="note">Alarms are recomputed in the page from series rounded to 4 decimals, with thresholds from the synthetic calibration (seeds 0–4) at a 10% target times the threshold scale, so a few may differ from the published tables. Matrix rows list users on whom the other two detectors disagree with the selected one first, then by user id. An MF narrowing period (an "episode" in docs/spec.md §7) starts with the first 20 consecutive MF steps whose items have at most two main topics and lasts while the topics since its start stay at two or fewer. It uses topics only, never the diversity series: it flags a period to examine, not ground truth.</p>
+  <p class="note">Alarms are recomputed in the page from series rounded to 4 decimals, with thresholds from the synthetic calibration (seeds 0–4) at a 10% target times the threshold scale, so a few may differ from the published tables. Matrix rows list users on whom the other two detectors disagree with the selected one first, then by user id. An MF narrowing episode (docs/spec.md §7) starts with the first 20 consecutive MF steps whose items have at most two main topics and lasts while the topics since its start stay at two or fewer. It uses topics only, never the diversity series: it flags a stretch to examine, not ground truth.</p>
 </div>
 
 <script src="../data/triage_data.js"></script>
@@ -133,7 +133,7 @@ const SC = { s: "stationary", a: "abrupt", g: "gradual", m: "MF" };
 const DSNAME = { synthetic: "synthetic", mf: "MF candidate", mf_repeats: "MF, repeats allowed" };
 // The one false-alarm target the tool shows; its thresholds come from the synthetic calibration.
 const ALPHA = "0.10";
-// First-alarm timing relative to an MF narrowing period (docs/spec.md §7, "episode"); "noep" means the user has none.
+// First-alarm timing relative to an MF narrowing episode (docs/spec.md §7); "noep" means the user has none.
 const EPISODE_GROUPS = ["during", "before", "after", "none", "noep"];
 // Reference name -> [reference index, first index at which an alarm can fire] (docs/spec.md §7).
 // Only "startup" has a control; "early_mf" stays reachable through the URL (ref=early_mf) for checks.
@@ -164,9 +164,9 @@ function isCorrect(r, a) { return r.sc === "s" ? a < 0 : a >= r.t && a <= r.t + 
 function thetaOf(d) { return DATA.thetas[DFULL[d]][ALPHA] * state.scale; }
 const hasTruth = () => state.dataset === "synthetic";
 const seedOf = () => DATA[state.dataset].seed;
-// The selected cell groups users by narrowing-period timing (MF) or by the detector's own outcome.
+// The selected cell groups users by narrowing-episode timing (MF) or by the detector's own outcome.
 const byEpisode = () => EPISODE_GROUPS.includes(state.group);
-// Where a first alarm falls relative to the user's narrowing period; "noep" when the user has none.
+// Where a first alarm falls relative to the user's narrowing episode; "noep" when the user has none.
 function episodeGroup(r, a) {
   if (!r.ep) return "noep";
   return a < 0 ? "none" : a < r.ep[0] ? "before" : a <= r.ep[1] ? "during" : "after";
@@ -247,7 +247,7 @@ function renderOverview() {
   };
   const head = syn ? ["Stationary: false alarms", "Abrupt: detected", "Abrupt: early alarms", "Abrupt: delay",
                       "Gradual: detected", "Gradual: early alarms", "Gradual: delay"]
-                   : ["Alarmed", ...(startup ? ["In first ten MF steps"] : []), "Median first alarm", "Users with a narrowing period: first alarm during it"];
+                   : ["Alarmed", ...(startup ? ["In first ten MF steps"] : []), "Median first alarm", "Users with a narrowing episode: first alarm during it"];
   let html = `<thead><tr><th class="name">Detector</th><th>θ</th>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>`;
   for (const d of DET) {
     const s = stats[d];
@@ -265,7 +265,7 @@ function renderOverview() {
       if (startup) html += cell(d, "m", "first10", pct(s.first10, s.n), `${s.first10} of ${s.n} users first alarmed at steps 20-29: opens them`);
       html += cell(d, "m", "alarm", s.median === null ? "–" : String(s.median), "median step of the first alarm among alarmed users: opens them");
       html += cell(d, "m", "during", `${pct(s.during, s.episodes)} <span style="opacity:.6">of ${s.episodes}</span>`,
-                   `${s.during} of ${s.episodes} users with a narrowing period first alarmed during it: opens them grouped by timing`);
+                   `${s.during} of ${s.episodes} users with a narrowing episode first alarmed during it: opens them grouped by timing`);
     }
     html += "</tr>";
   }
@@ -274,7 +274,7 @@ function renderOverview() {
   $("focusClear").hidden = !state.focus;
   $("ovNote").textContent = "Click a number to list the users it counts. " + (syn
     ? "The 10% target holds at threshold scale 1× only; the false-alarm column is the realized rate on this seed. Delay averages hits only; early alarms count as misses. A few counts can differ by one from results/synthetic/synthetic_alarm_results_by_seed.csv; pooled results over seeds 5–9 are in synthetic_alarm_results.csv."
-    : "MF has no known change point, so this compares alarm counts and timing only. Alarms in the first ten MF steps describe timing, not evidence that the switch to MF caused them. A narrowing period is a topic-based flag, not ground truth.");
+    : "MF has no known change point, so this compares alarm counts and timing only. Alarms in the first ten MF steps describe timing, not evidence that the switch to MF caused them. A narrowing episode is a topic-based flag, not ground truth.");
 }
 function focusOn(d, sc, g) {
   // Overview -> matrix: the clicked cell picks the detector, the group it counts and, for synthetic data, the scenario.
@@ -292,8 +292,8 @@ function clearFocus() {
 function groupList() {
   const f = DNAME[state.focus];
   if (byEpisode()) {
-    return [["during", `${f} first alarm during narrowing period`], ["before", `${f} first alarm before narrowing period`],
-            ["after", `${f} first alarm after narrowing period`], ["none", `${f} silent (has narrowing period)`], ["noep", "No narrowing period"]];
+    return [["during", `${f} first alarm during narrowing episode`], ["before", `${f} first alarm before narrowing episode`],
+            ["after", `${f} first alarm after narrowing episode`], ["none", `${f} silent (has narrowing episode)`], ["noep", "No narrowing episode"]];
   }
   if (!hasTruth()) {
     // "first10" is a subset of "alarm", shown as its own card so the first-ten-steps cohort is one click away.
@@ -374,7 +374,7 @@ function renderLegend() {
     `<span>right squares: ${hasTruth() ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector</span>`;
   if (hasTruth()) html += `<span><span class="sw" style="background:var(--truth)"></span>known change point</span>`;
   else html += `<span><span class="sw" style="background:var(--switch)"></span>switch to MF at step 20${state.ref === "early_mf" ? " · faint: alarms count from 30" : ""}</span>`;
-  if (state.episodes) html += `<span><span class="sw" style="background:transparent;box-shadow:inset 0 0 0 1.5px var(--episode)"></span>narrowing period (topics only)</span>`;
+  if (state.episodes) html += `<span><span class="sw" style="background:transparent;box-shadow:inset 0 0 0 1.5px var(--episode)"></span>narrowing episode (topics only)</span>`;
   $("legend").innerHTML = html;
 }
 
@@ -388,7 +388,7 @@ function renderDetail() {
   $("prevBtn").disabled = i <= 0; $("nextBtn").disabled = i < 0 || i === shown.length - 1;
   const [refIdx, start] = REFS[state.ref];
   $("detailTitle").textContent = !hasTruth() ? `${DSNAME[state.dataset]} seed ${seedOf()} · user ${r.user}` +
-      (state.episodes ? (r.ep ? ` · narrowing period at steps ${r.ep[0]}–${r.ep[1]}` : " · no narrowing period") : "")
+      (state.episodes ? (r.ep ? ` · narrowing episode at steps ${r.ep[0]}–${r.ep[1]}` : " · no narrowing episode") : "")
     : `${r.id} · ${SC[r.sc]}${r.t >= 0 ? " · change at step " + r.t : ""}`;
   const W = 1000, H = 320, L = 34, R = 8, top = 8, plotH = 220, stripY = 246, lo = 0.4, hi = 1.4;
   const x = (t) => L + (t / 119) * (W - L - R);
@@ -398,7 +398,7 @@ function renderDetail() {
   if (state.episodes && r.ep) {
     svg += `<rect x="${x(r.ep[0])}" y="${top}" width="${x(r.ep[1] + 1) - x(r.ep[0])}" height="${stripY + 14 - top}" fill="var(--episode)" opacity="0.08"/>` +
       `<rect x="${x(r.ep[0])}" y="${stripY - 2}" width="${x(r.ep[1] + 1) - x(r.ep[0])}" height="18" fill="none" stroke="var(--episode)" stroke-width="1.5"/>` +
-      `<text x="${x(r.ep[0]) + 3}" y="${top + 10}">narrowing period</text>`;
+      `<text x="${x(r.ep[0]) + 3}" y="${top + 10}">narrowing episode</text>`;
   }
   svg += `<line x1="${x(refIdx)}" x2="${x(refIdx)}" y1="${top}" y2="${top + plotH}" stroke="var(--muted)" stroke-dasharray="2 3"/>`;
   if (!hasTruth()) svg += `<line x1="${x(20)}" x2="${x(20)}" y1="${top}" y2="${stripY + 14}" stroke="var(--switch)" stroke-width="1.5"/>`;
@@ -424,7 +424,7 @@ function renderDetail() {
 
 // Step 7: controls and rendering.
 function syncControls() {
-  // Synthetic data has no narrowing periods and one reference; MF has no scenarios.
+  // Synthetic data has no narrowing episodes and one reference; MF has no scenarios.
   if (hasTruth()) { state.ref = "startup"; state.episodes = false; } else state.scenario = "all";
   $("dataset").value = state.dataset;
   for (const el of document.querySelectorAll(".mfOnly")) el.hidden = hasTruth();
@@ -480,7 +480,7 @@ $("overview").addEventListener("click", (e) => { const b = e.target.closest("but
 $("focusClear").onclick = clearFocus;
 // The two threshold sliders (overview and history panel) share one state, so dragging either updates both and every view.
 for (const id of ["scale", "scale2"]) $(id).addEventListener("input", (e) => { state.scale = +e.target.value; showScale(); render(); });
-// The narrowing-period toggles (matrix and history headers) share one state, like the sliders.
+// The narrowing-episode toggles (matrix and history headers) share one state, like the sliders.
 for (const id of ["episodes", "episodes2"]) $(id).addEventListener("change", (e) => { state.episodes = e.target.checked; render(); });
 function rowAt(ev) { const rect = $("grid").getBoundingClientRect(); return shown[Math.floor((ev.clientY - rect.top) / rowH)]; }
 $("grid").addEventListener("click", (ev) => { const r = rowAt(ev); if (r) openRow(r.id); });
@@ -491,8 +491,8 @@ $("grid").addEventListener("mousemove", (ev) => {
   const r = rowAt(ev); if (!r) return;
   const rect = $("grid").getBoundingClientRect(), step = Math.min(119, Math.max(0, Math.floor(((ev.clientX - rect.left) / (rect.width - 30)) * 120)));
   const alarms = DET.map((d) => `${DNAME[d]} ${r.alarm[d] >= 0 ? r.alarm[d] : "–"}`).join(" · ");
-  const period = state.episodes ? (r.ep ? ` · narrowing period ${r.ep[0]}–${r.ep[1]}` : " · no narrowing period") : "";
-  $("status").textContent = `user ${r.user}${hasTruth() ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms}${period}`;
+  const episode = state.episodes ? (r.ep ? ` · narrowing episode ${r.ep[0]}–${r.ep[1]}` : " · no narrowing episode") : "";
+  $("status").textContent = `user ${r.user}${hasTruth() ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms}${episode}`;
 });
 window.addEventListener("resize", () => drawGrid());
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
