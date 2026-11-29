@@ -103,7 +103,6 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
       </select></label>
     <label class="field"><span>Cells show</span>
       <select id="view"><option value="conc" selected>Recent topic concentration</option><option value="topics">Topic consumed</option><option value="div">Diversity vs reference (selected detector)</option></select></label>
-    <label class="check"><input id="truth" type="checkbox"><span>Show ground truth</span></label>
     <label class="check"><input id="episodes" type="checkbox"><span>Show narrowing episodes (MF)</span></label>
   </section>
 
@@ -163,7 +162,7 @@ const $ = (id) => document.getElementById(id);
 const ALPHAS = ["0.05", "0.10", "0.20"];
 // focus: the detector picked in the overview, or null; it drives the "focus" grouping and the "others" sort.
 const state = { dataset: "synthetic", groupBy: "truth", ref: "startup", alpha: "0.10", scale: 1, scenario: "all",
-                sort: "conc", view: "conc", truth: false, episodes: false, group: "allwrong", selected: null, focus: null };
+                sort: "conc", view: "conc", episodes: false, group: "allwrong", selected: null, focus: null };
 let DATA = window.TRIAGE_DATA, sets = {}, rows = [], shown = [], rowH = 6, listLabel = "", lastOpened = null;
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -415,7 +414,7 @@ function renderGroups() {
     const b = document.createElement("button");
     b.className = "group"; b.setAttribute("aria-pressed", String(state.group === key));
     b.innerHTML = `<b>${label}</b><span class="mono">${members.length} histories</span>` +
-      (hasTruth() && (state.truth || state.groupBy === "truth") ? `<small>stationary ${by("s")} · abrupt ${by("a")} · gradual ${by("g")}</small>` : "");
+      (hasTruth() ? `<small>stationary ${by("s")} · abrupt ${by("a")} · gradual ${by("g")}</small>` : "");
     b.onclick = () => { state.group = key; state.selected = null; render(); };
     $("groups").appendChild(b);
   }
@@ -449,7 +448,7 @@ function drawGrid() {
   shown.forEach((r, i) => {
     const y = i * rowH;
     for (let t = 0; t < 120; t++) { g.fillStyle = cellColor(r, t); g.fillRect(t * colW, y, Math.ceil(colW), rowH - (rowH > 6 ? 1 : 0)); }
-    if (state.truth && r.t >= 0) { g.fillStyle = css("--truth"); g.fillRect(r.t * colW - 1, y, 2, rowH); }
+    if (hasTruth() && r.t >= 0) { g.fillStyle = css("--truth"); g.fillRect(r.t * colW - 1, y, 2, rowH); }
     if (state.episodes && r.ep) {
       g.strokeStyle = css("--episode"); g.lineWidth = 1.5;
       g.strokeRect(r.ep[0] * colW + 0.75, y + 0.75, (r.ep[1] - r.ep[0] + 1) * colW - 1.5, Math.max(1, rowH - 1.5));
@@ -457,7 +456,7 @@ function drawGrid() {
     // Alarm ticks: cumulative in the top third of the row, Rolling-10 middle, Rolling-20 bottom.
     DET.forEach((d, k) => { const a = r.alarm[d]; if (a >= 0) { g.fillStyle = fg; g.fillRect(a * colW, y + (k * rowH) / 3, Math.max(2, colW), rowH / 3); } });
     DET.forEach((d, k) => {
-      g.fillStyle = state.truth ? (r.ok[d] ? css("--ok") : css("--bad")) : (r.alarm[d] >= 0 ? fg : css("--heat-mid"));
+      g.fillStyle = hasTruth() ? (r.ok[d] ? css("--ok") : css("--bad")) : (r.alarm[d] >= 0 ? fg : css("--heat-mid"));
       g.fillRect(width - statusW + 3 + k * 9, y + 1, 7, Math.max(2, rowH - 2));
     });
     if ((state.selected || lastOpened) === r.id) { g.strokeStyle = css("--accent"); g.lineWidth = 2; g.strokeRect(1, y + 1, width - 2, rowH - 1); }
@@ -470,8 +469,8 @@ function drawGrid() {
 }
 function renderLegend() {
   let html = `<span><span class="sw" style="background:var(--fg)"></span>alarm tick: cumulative top · Rolling-10 middle · Rolling-20 bottom third</span>` +
-    `<span>right squares: ${state.truth ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector</span>`;
-  if (state.truth) html += `<span><span class="sw" style="background:var(--truth)"></span>known change point</span>`;
+    `<span>right squares: ${hasTruth() ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector</span>`;
+  if (hasTruth()) html += `<span><span class="sw" style="background:var(--truth)"></span>known change point</span>`;
   if (!hasTruth()) html += `<span><span class="sw" style="background:var(--switch)"></span>switch to MF at step 20${state.ref === "early_mf" ? " · faint: alarms count from 30" : ""}</span>`;
   if (state.episodes) html += `<span><span class="sw" style="background:transparent;box-shadow:inset 0 0 0 1.5px var(--episode)"></span>narrowing episode (topics only)</span>`;
   if (state.view === "topics") html += `<div class="topics">${TOPIC.map((c, i) => `<span><span class="sw" style="background:${c}"></span>T${i}</span>`).join("")}</div>`;
@@ -491,7 +490,7 @@ function renderDetail() {
   const [refIdx, start] = REFS[state.ref];
   $("detailTitle").textContent = !hasTruth() ? `${DSNAME[state.dataset]} seed ${seedOf()} · user ${r.user}` +
       (state.episodes ? (r.ep ? ` · episode at steps ${r.ep[0]}–${r.ep[1]}` : " · no episode") : "")
-    : state.truth ? `${r.id} · ${SC[r.sc]}${r.t >= 0 ? " · change at step " + r.t : ""}` : `User ${r.user} · scenario hidden`;
+    : `${r.id} · ${SC[r.sc]}${r.t >= 0 ? " · change at step " + r.t : ""}`;
   const W = 1000, H = 320, L = 34, R = 8, top = 8, plotH = 220, stripY = 246, lo = 0.4, hi = 1.4;
   const x = (t) => L + (t / 119) * (W - L - R);
   const y = (v) => top + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * plotH;
@@ -504,7 +503,7 @@ function renderDetail() {
   }
   svg += `<line x1="${x(refIdx)}" x2="${x(refIdx)}" y1="${top}" y2="${top + plotH}" stroke="var(--muted)" stroke-dasharray="2 3"/>`;
   if (!hasTruth()) svg += `<line x1="${x(20)}" x2="${x(20)}" y1="${top}" y2="${stripY + 14}" stroke="var(--switch)" stroke-width="1.5"/>`;
-  if (state.truth && r.t >= 0) svg += `<line x1="${x(r.t)}" x2="${x(r.t)}" y1="${top}" y2="${stripY + 14}" stroke="var(--truth)" stroke-width="2"/>`;
+  if (hasTruth() && r.t >= 0) svg += `<line x1="${x(r.t)}" x2="${x(r.t)}" y1="${top}" y2="${stripY + 14}" stroke="var(--truth)" stroke-width="2"/>`;
   for (const d of DET) {
     const col = `var(--det-${d})`, rel = r.rel[d];
     const pts = rel.map((v, t) => (isNaN(v) ? null : `${x(t).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(" ");
@@ -519,7 +518,7 @@ function renderDetail() {
   svg += `<text x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">step (dashed grey: reference at ${refIdx})</text></svg>`;
   $("chart").innerHTML = svg + `<div class="legend">${DET.map((d) => `<span><span class="sw" style="background:var(--det-${d})"></span>${DNAME[d]} ÷ value at ${refIdx} (dashed: its threshold)</span>`).join("")}</div>`;
   $("verdicts").innerHTML = DET.map((d) => {
-    const a = r.alarm[d], verdict = state.truth ? ` <span class="pill ${r.ok[d] ? "ok" : "bad"}">${r.ok[d] ? "right" : "wrong"}</span>` : "";
+    const a = r.alarm[d], verdict = hasTruth() ? ` <span class="pill ${r.ok[d] ? "ok" : "bad"}">${r.ok[d] ? "right" : "wrong"}</span>` : "";
     return `<div class="verdict"${d === state.focus ? ' style="border-color:var(--accent)"' : ""}><b>${DNAME[d]}</b><span class="mono">${a >= 0 ? "alarm at " + a : "no alarm"}</span>${verdict}<br><span class="note mono">θ = ${thetaOf(d).toFixed(3)}</span></div>`;
   }).join("");
 }
@@ -527,7 +526,7 @@ function renderDetail() {
 // Step 8: controls and rendering.
 function syncControls() {
   const syn = hasTruth();
-  if (!syn) { if (state.groupBy === "truth") state.groupBy = "alarms"; state.truth = false; state.scenario = "all"; if (state.sort === "tstar") state.sort = "conc"; }
+  if (!syn) { if (state.groupBy === "truth") state.groupBy = "alarms"; state.scenario = "all"; if (state.sort === "tstar") state.sort = "conc"; }
   else { if (state.ref !== "startup") state.ref = "startup"; state.episodes = false; if (state.groupBy === "episode") state.groupBy = "truth"; }
   // Options that need the overview's selected detector are off until one is picked.
   if (!state.focus) { if (["focus", "episode"].includes(state.groupBy)) state.groupBy = syn ? "truth" : "alarms"; if (state.sort === "others") state.sort = "conc"; }
@@ -538,10 +537,9 @@ function syncControls() {
   const others = $("sort").querySelector('[value="others"]');
   others.disabled = !state.focus;
   others.textContent = !syn || state.scenario === "s" ? "Other detectors differ on alarm" : "Other detectors differ on hit/miss";
-  $("truth").disabled = !syn; $("scenario").disabled = !syn; $("ref").disabled = syn;
+  $("scenario").disabled = !syn; $("ref").disabled = syn;
   $("sort").querySelector('[value="tstar"]').disabled = !syn;
   for (const id of ["groupBy", "ref", "alpha", "scenario", "sort"]) $(id).value = state[id];
-  $("truth").checked = state.truth;
 }
 // Step 8b: the matrix and one opened history take turns in the same space.
 function showPanels() {
@@ -592,7 +590,6 @@ $("overview").addEventListener("click", (e) => { const b = e.target.closest("but
 $("focusClear").onclick = clearFocus;
 // The two threshold sliders (control strip and history panel) share one state, so dragging either updates both and every view.
 for (const id of ["scale", "scale2"]) $(id).addEventListener("input", (e) => { state.scale = +e.target.value; showScale(); render(); });
-$("truth").addEventListener("change", (e) => { state.truth = e.target.checked; render(); });
 $("episodes").addEventListener("change", (e) => { state.episodes = e.target.checked; render(); });
 function rowAt(ev) { const rect = $("grid").getBoundingClientRect(); return shown[Math.floor((ev.clientY - rect.top) / rowH)]; }
 $("grid").addEventListener("click", (ev) => { const r = rowAt(ev); if (r) openRow(r.id); });
@@ -604,7 +601,7 @@ $("grid").addEventListener("mousemove", (ev) => {
   const rect = $("grid").getBoundingClientRect(), step = Math.min(119, Math.max(0, Math.floor(((ev.clientX - rect.left) / (rect.width - 30)) * 120)));
   const alarms = DET.map((d) => `${DNAME[d]} ${r.alarm[d] >= 0 ? r.alarm[d] : "–"}`).join(" · ");
   const episode = state.episodes ? (r.ep ? ` · episode ${r.ep[0]}–${r.ep[1]}` : " · no episode") : "";
-  $("status").textContent = `user ${r.user}${state.truth ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms}${episode} · concentration rise ${r.concRise.toFixed(2)} · atypicality ${r.atyp.toFixed(3)}`;
+  $("status").textContent = `user ${r.user}${hasTruth() ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms}${episode} · concentration rise ${r.concRise.toFixed(2)} · atypicality ${r.atyp.toFixed(3)}`;
 });
 window.addEventListener("resize", () => drawGrid());
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
@@ -612,7 +609,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
 // Step 9: the view lives in the page URL, so a link reopens the same view (demo scripts, screenshots).
 // Keys are the state names, except focus -> detector and selected -> row. A key left out keeps its default.
 const URL_KEYS = { dataset: "dataset", alpha: "alpha", scale: "scale", scenario: "scenario", focus: "detector", groupBy: "groupBy",
-                   group: "group", sort: "sort", view: "view", truth: "truth", episodes: "episodes", ref: "ref", selected: "row" };
+                   group: "group", sort: "sort", view: "view", episodes: "episodes", ref: "ref", selected: "row" };
 const DEFAULTS = { ...state };
 function readUrl() {
   const q = new URLSearchParams(location.search);
@@ -622,11 +619,11 @@ function readUrl() {
   const valid = { dataset: (v) => v in sets, alpha: (v) => ALPHAS.includes(v), scale: (v) => +v >= 0.5 && +v <= 1.5,
     scenario: (v) => offered("scenario").includes(v), focus: (v) => DET.includes(v), groupBy: (v) => offered("groupBy").includes(v),
     group: () => true, sort: (v) => offered("sort").includes(v), view: (v) => offered("view").includes(v),
-    truth: flag, episodes: flag, ref: (v) => v in REFS, selected: () => true };
+    episodes: flag, ref: (v) => v in REFS, selected: () => true };
   for (const [key, name] of Object.entries(URL_KEYS)) {
     const v = q.get(name);
     if (v === null || !valid[key](v)) continue;
-    state[key] = key === "scale" ? +v : key === "truth" || key === "episodes" ? v === "1" : v;
+    state[key] = key === "scale" ? +v : key === "episodes" ? v === "1" : v;
   }
   // Settle combinations the controls would not allow, then drop a group or row this view does not have.
   syncControls();
