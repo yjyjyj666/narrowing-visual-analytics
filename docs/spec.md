@@ -66,6 +66,10 @@ The definitions below must not change after results are seen.
   `detector, target_false_alarm_rate, theta, calibration_false_alarm_rate, evaluation_false_alarm_rate, scenario, users, hits, early_alarms, misses, mean_delay_steps_among_hits`.
   The per-seed table adds a leading `seed` column.
   The superseded own-reference rule in §4 writes the same columns to `synthetic_alarm_results_own_reference.csv` and `synthetic_alarm_results_own_reference_by_seed.csv`.
+- **Proposed: window sweep** (added after the main results were seen, for the presentation; `scripts/window_sweep.py`): Rolling-W detectors for W = 5, 10, …, 60 at the 10% target only, on the same histories, seeds, reference and rules as the main results. Rolling-W at index *t* is the diversity of items *t*−W+1..*t*, undefined before index W − 1, as in §2.
+  - It writes `results/synthetic/window_sweep.csv` (columns `window, theta, evaluation_fa, scenario, users, hits, detection, early, late, never, mean_delay`) and `window_sweep.png`.
+  - W = 10 and W = 20 are the main Rolling-10 and Rolling-20; the script asserts that their rows match the main table.
+  - It is exploratory. It changes no main result.
 - **Proposed** (implemented in `scripts/evaluate_alternate_labels.py`): the H1 check rescores the same evaluation histories with the pilot's label instead of `t_star`, using the rules above unchanged.
   - The base is the diversity at indices 0–19, and s(*t*) is the diversity of the centred window *t*−5..*t*+4.
   - *Narrowed*: s(*t*) < 0.7 × base for 10 consecutive indices from 20 on; the onset is the first of them and replaces `t_star`.
