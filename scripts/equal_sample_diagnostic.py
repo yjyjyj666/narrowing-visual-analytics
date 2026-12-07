@@ -2,8 +2,8 @@
 
 On the stationary evaluation histories (seeds 5-9), nothing changes after index 19,
 so any change in a measure's spread across users over time comes from how it is
-computed. Each measure is divided by its own value at index 19 (the alarm
-reference), except the recent-versus-early ratio, which already compares 10 recent
+computed. Each detector series is divided by the alarm reference, the cumulative
+value at index 19 (spec §4), except the recent-versus-early ratio, which already compares 10 recent
 items with 10 items drawn from earlier history (metrics.recent_vs_early, 20 draws).
 
 If cumulative's spread shrinks over time while the equal-sample ratio's spread
@@ -35,8 +35,9 @@ def main():
         stationary = histories[:, 0]
         series = diversity_series(items, stationary)
         # Step 2: relative change from the alarm reference, the quantity thresholds act on.
+        reference = series["cumulative"][:, REFERENCE_INDEX:REFERENCE_INDEX + 1]
         for name in ("cumulative", "rolling10", "rolling20"):
-            measures[name].append(series[name] / series[name][:, REFERENCE_INDEX:REFERENCE_INDEX + 1])
+            measures[name].append(series[name] / reference)
         # Its own stream per seed; data/synthetic.json draws from [seed, 2] over all three
         # scenarios, so individual ratios there differ slightly from these.
         rng = np.random.default_rng(np.random.SeedSequence([seed, 3]))

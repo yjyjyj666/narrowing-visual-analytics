@@ -18,7 +18,7 @@ import numpy as np
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
-from alarms import DETECTORS, REFERENCES, TARGETS, alarm_table, load_thresholds  # noqa: E402
+from alarms import DETECTORS, REFERENCES, TARGETS, alarm_table, load_thresholds, reference_values  # noqa: E402
 from metrics import diversity_series, recent_vs_early  # noqa: E402
 from generate_synthetic_batch import SCENARIOS, STEPS, check_batch, generate_batch  # noqa: E402
 
@@ -64,7 +64,7 @@ def history_records(ids, base, histories, topics, series, alarms):
         record["topics"] = topics[histories[row]].tolist()
         record["series"] = {name: [number(v) for v in values[row]] for name, values in series.items()}
         record["reference"] = {
-            ref: {d: number(series[d][row, REFERENCES[ref][0]]) for d in DETECTORS}
+            ref: {d: number(reference_values(series, d, ref)[row]) for d in DETECTORS}
             for ref in alarms
         }
         # Convert the -1 "no alarm" value of metrics.first_alarms to null.

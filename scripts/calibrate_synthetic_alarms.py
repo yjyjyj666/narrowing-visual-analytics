@@ -49,8 +49,19 @@ def load_seed(seed, diversity_series, *, stationary_only=False):
     return scores, changes
 
 
-def checked_alarms(values, theta, first_alarms):
-    reference = values[:, REFERENCE_INDEX]
+def reference_values(scores, name, reference):
+    """Per-history reference for one detector, keeping all leading axes.
+
+    "common" (spec §4, main results): the cumulative value at index 19, i.e. the
+    diversity of items 0-19, shared by every detector.
+    "own" (spec §4, superseded rule kept for comparison): the detector's own value
+    at index 19, which for Rolling-10 covers items 10-19 only.
+    """
+    source = scores["cumulative"] if reference == "common" else scores[name]
+    return source[..., REFERENCE_INDEX]
+
+
+def checked_alarms(values, reference, theta, first_alarms):
     alarms = first_alarms(values, reference, theta, DETECTION_START)
     below = values[:, DETECTION_START:] < ((1 - theta) * reference[:, None])
     runs = sliding_window_view(below, 3, axis=1).all(axis=-1)
@@ -59,8 +70,7 @@ def checked_alarms(values, theta, first_alarms):
     return alarms
 
 
-def calibrate(stable, target, first_alarms):
-    reference = stable[:, REFERENCE_INDEX]
+def calibrate(stable, reference, target, first_alarms):
     low, high = 0, 1000
     while low < high:
         middle = (low + high) // 2
@@ -71,21 +81,22 @@ def calibrate(stable, target, first_alarms):
             low = middle + 1
 
     theta = low / 1000
-    rate = np.mean(checked_alarms(stable, theta, first_alarms) >= 0)
+    rate = np.mean(checked_alarms(stable, reference, theta, first_alarms) >= 0)
     assert rate <= target
     if low:
-        previous_rate = np.mean(checked_alarms(stable, (low - 1) / 1000, first_alarms) >= 0)
+        previous_rate = np.mean(checked_alarms(stable, reference, (low - 1) / 1000, first_alarms) >= 0)
         assert previous_rate > target
     return theta, rate
 
 
-def make_rows(evaluation, thresholds, first_alarms):
+def make_rows(evaluation, thresholds, first_alarms, reference):
     summary_rows = []
     seed_rows = []
     for (name, target), (theta, calibration_rate) in thresholds.items():
         seed_scores = np.stack([scores[name] for _, scores, _ in evaluation])
+        seed_reference = np.stack([reference_values(scores, name, reference) for _, scores, _ in evaluation])
         changes = np.stack([change for _, _, change in evaluation])
-        alarms = checked_alarms(seed_scores.reshape(-1, STEPS), theta, first_alarms)
+        alarms = checked_alarms(seed_scores.reshape(-1, STEPS), seed_reference.reshape(-1), theta, first_alarms)
         alarms = alarms.reshape(seed_scores.shape[:-1])
         false_alarms = (alarms[:, :, 0] >= 0).sum(axis=1)
 
@@ -130,6 +141,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("metrics_file", nargs="?", type=Path,
                         default=REPO_ROOT / "src" / "metrics.py")
+    parser.add_argument("--reference", choices=("common", "own"), default="common",
+                        help="common: diversity of items 0-19 for every detector (main results); "
+                             "own: each detector's value at index 19 (superseded rule, comparison table)")
     args = parser.parse_args()
     metrics_file = args.metrics_file.resolve(strict=True)
     if metrics_file.name != "metrics.py":
@@ -137,14 +151,20 @@ def main():
     sys.path.insert(0, str(metrics_file.parent))
     from metrics import diversity_series, first_alarms
 
+    # Step 1: score the stationary calibration histories and their references.
     calibration = {name: [] for name in DETECTORS}
+    calibration_reference = {name: [] for name in DETECTORS}
     for seed in CALIBRATION_SEEDS:
         scores, _ = load_seed(seed, diversity_series, stationary_only=True)
         for name in DETECTORS:
             calibration[name].append(scores[name][:, 0])
+            calibration_reference[name].append(reference_values(scores, name, args.reference)[:, 0])
         print(f"Calibration seed {seed}: verified 500 users × 3 histories; scored stationary", flush=True)
+
+    # Step 2: choose theta per detector and target on the calibration seeds.
     thresholds = {
-        (name, target): calibrate(np.concatenate(calibration[name]), target, first_alarms)
+        (name, target): calibrate(np.concatenate(calibration[name]),
+                                  np.concatenate(calibration_reference[name]), target, first_alarms)
         for name in DETECTORS for target in TARGETS
     }
 
@@ -154,9 +174,26 @@ def main():
         evaluation.append((seed, scores, changes))
         print(f"Evaluation seed {seed}: verified and scored 500 users × 3 histories", flush=True)
 
-    summary, per_seed = make_rows(evaluation, thresholds, first_alarms)
-    write_table("synthetic_alarm_results.csv", SUMMARY_COLUMNS, summary)
-    write_table("synthetic_alarm_results_by_seed.csv", ("seed", *SUMMARY_COLUMNS), per_seed)
+    # Step 3: score the evaluation seeds with the same reference choice.
+    summary, per_seed = make_rows(evaluation, thresholds, first_alarms, args.reference)
+
+    # Step 4: Cumulative and Rolling-20 use items 0-19 under both rules, so the
+    # superseded own-reference table must reproduce their main-table rows exactly.
+    if args.reference == "own":
+        with (RESULTS_DIR / "synthetic_alarm_results.csv").open() as published_file:
+            published = {(row["detector"], float(row["target_false_alarm_rate"]), row["scenario"]): row
+                         for row in csv.DictReader(published_file)}
+        for row in summary:
+            if row[0] == "rolling10":
+                continue
+            expected = published[(row[0], row[1], row[5])]
+            assert float(expected["theta"]) == row[2], (row, expected)
+            assert int(expected["hits"]) == row[7] and int(expected["early_alarms"]) == row[8], (row, expected)
+        print("Check passed: Cumulative and Rolling-20 match the main common-reference table", flush=True)
+
+    suffix = "" if args.reference == "common" else "_own_reference"
+    write_table(f"synthetic_alarm_results{suffix}.csv", SUMMARY_COLUMNS, summary)
+    write_table(f"synthetic_alarm_results{suffix}_by_seed.csv", ("seed", *SUMMARY_COLUMNS), per_seed)
 
 
 if __name__ == "__main__":

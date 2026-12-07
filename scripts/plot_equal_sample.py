@@ -1,13 +1,16 @@
-"""Figure: spread across stationary users of each measure, relative to its reference, over time."""
+"""Figure: spread across stationary users of each measure, relative to the alarm reference, over time.
+
+The alarm reference is the cumulative value at index 19, the diversity of items 0-19 (docs/spec.md §4).
+"""
 import csv
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 
 RESULTS = Path(__file__).resolve().parents[1] / "results" / "synthetic"
-MEASURES = {"cumulative": ("Cumulative / value at 19", "#eb6834"),
-            "rolling10": ("Rolling-10 / value at 19", "#2a78d6"),
-            "rolling20": ("Rolling-20 / value at 19", "#1d9e75"),
+MEASURES = {"cumulative": ("Cumulative / reference (items 0–19)", "#eb6834"),
+            "rolling10": ("Rolling-10 / reference (items 0–19)", "#2a78d6"),
+            "rolling20": ("Rolling-20 / reference (items 0–19)", "#1d9e75"),
             "recent_vs_early": ("Recent 10 / earlier 10 (equal sample)", "#7f77dd")}
 
 # Step 1: per-index quantiles over 2,500 stationary users.
