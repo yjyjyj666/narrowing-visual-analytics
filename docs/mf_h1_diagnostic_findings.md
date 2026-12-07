@@ -49,15 +49,15 @@ Narrowing episodes occur, but none lasts to the end of the run.
 | Detector | Alarmed, `startup` reference | Of which in the first ten MF steps (indices 20–29) | Alarmed, `early_mf` reference |
 |---|---:|---:|---:|
 | Cumulative | 90% | 38% of all users | 69% |
-| Rolling-10 | 93% | 46% | 33% |
+| Rolling-10 | 96% | 49% | 36% |
 | Rolling-20 | 94% | 14% | 84% |
 
 As before, alarms in the first ten MF steps are a description of timing. They do not show that the switch to MF caused them. The two references keep the limitations in spec §7.
 
 **Detector disagreement** (`startup` reference, 10% target):
 
-- Rolling-10 alarms on 33 users where Cumulative does not; the reverse happens for 16 users.
-- Rolling-10 and Rolling-20 disagree on 31 users.
+- Rolling-10 alarms on 38 users where Cumulative does not; the reverse happens for 8 users.
+- Rolling-10 and Rolling-20 disagree on 20 users.
 
 **Working hypothesis: why episodes end.** The episodes are taken to be real narrowing that ends when the narrowed topics run out of items the user would choose. Nothing is consumed twice and the catalog is fixed at 2,000 items, so such items deplete. Two development observations in [docs/mf_pipeline_experiment.md](mf_pipeline_experiment.md) bear on this, and neither settles it:
 
@@ -74,7 +74,7 @@ Alarm results from the original configuration (seeds 123–127) were removed, be
 
 ## 2. H1: rescoring with the pilot label
 
-**Method.** The same 7,500 evaluation histories (seeds 5–9, three scenarios) are scored twice. Both runs use the same calibrated thresholds and the scoring rules in spec §5.
+**Method.** The same 7,500 evaluation histories (seeds 5–9, three scenarios) are scored twice. Both runs use the same calibrated thresholds, the shared reference in spec §4 and the scoring rules in spec §5.
 
 - **Known change point**: positives are the 5,000 abrupt and gradual histories, scored against `t_star`. Negatives are the stationary histories.
 - **Pilot label**: the label from the October pilot, computed from the consumed items.
@@ -98,7 +98,7 @@ Alarm results from the original configuration (seeds 123–127) were removed, be
 | Detector | Known change point (realized false-alarm rate) | Pilot label (realized false-alarm rate) |
 |---|---:|---:|
 | Cumulative | 40.3% (10.5%) | 62.6% (7.6%) |
-| Rolling-10 | 82.8% (10.5%) | 67.0% (13.9%) |
+| Rolling-10 | 88.0% (8.2%) | 64.9% (12.4%) |
 | Rolling-20 | 91.7% (8.1%) | 70.8% (14.9%) |
 
 ![Detection rate under the known change point and the pilot label](../results/synthetic/alternate_label_comparison.png)
@@ -107,15 +107,15 @@ Alarm results from the original configuration (seeds 123–127) were removed, be
 
 | Target | Known change point | Pilot label |
 |---|---|---|
-| 5% | +46.0 points (42.6 to 50.1) | +13.1 (8.1 to 16.1) |
-| 10% | +42.5 (39.8 to 45.6) | +4.4 (2.2 to 6.8) |
-| 20% | +36.7 (34.0 to 38.0) | −0.7 (−2.8 to 2.9) |
+| 5% | +51.4 points (48.9 to 53.3) | +10.4 (6.2 to 13.5) |
+| 10% | +47.7 (44.0 to 49.8) | +2.3 (−1.2 to 3.7) |
+| 20% | +42.0 (39.7 to 43.2) | −2.5 (−5.6 to 1.4) |
 
-So, under the fixed scoring rules, the pilot label does not favour Rolling-10.
+So, under the fixed scoring rules, the pilot label does not favour Rolling-10. The finding is the same under the earlier per-detector reference, where the lead at the 10% target fell from 42.5 to 4.4 points.
 
 Two features of the label work against fast detectors:
 
-- Its onset comes after `t_star`, so alarms that are early relative to the label count as early false alarms and misses. At the 10% target, Rolling-10 has 687 such early alarms, against 382 for Cumulative.
+- Its onset comes after `t_star`, so alarms that are early relative to the label count as early false alarms and misses. At the 10% target, Rolling-10 has 731 such early alarms, against 382 for Cumulative.
 - It keeps only the strongest narrowings as positives, and those are easier for Cumulative.
 
 The pilot itself also counted alarms up to five steps before its onset as hits, with no upper limit. That looser rule may explain part of its Rolling-10 advantage. We did not rescore with it, because the spec fixes the scoring rules.
@@ -128,7 +128,7 @@ Files:
 
 ## 3. Equal-sample diagnostic
 
-**Method.** On the 2,500 stationary evaluation histories, each measure is divided by its own value at index 19; this ratio is what the alarm thresholds act on.
+**Method.** On the 2,500 stationary evaluation histories, each detector series is divided by the alarm reference, the cumulative value at index 19 (spec §4); this ratio is what the alarm thresholds act on.
 
 The recent-versus-early ratio is computed differently. It compares the diversity of the last 10 items with the average diversity of 10 items drawn without replacement from the earlier history (20 draws). Both sides of the ratio therefore always hold 10 items.
 
@@ -138,9 +138,9 @@ The plan's question was this: if Cumulative's spread across users *shrinks* over
 
 | Measure | Index 30 | Index 60 | Index 119 |
 |---|---:|---:|---:|
-| Cumulative / value at 19 | 0.090 | 0.119 | 0.133 |
-| Rolling-10 / value at 19 | 0.314 | 0.307 | 0.306 |
-| Rolling-20 / value at 19 | 0.153 | 0.197 | 0.199 |
+| Cumulative / reference | 0.090 | 0.119 | 0.133 |
+| Rolling-10 / reference | 0.260 | 0.258 | 0.253 |
+| Rolling-20 / reference | 0.153 | 0.197 | 0.199 |
 | Recent 10 / earlier 10 | 0.263 | 0.228 | 0.212 |
 
 ![Equal-sample diagnostic on stationary histories](../results/synthetic/equal_sample_diagnostic.png)

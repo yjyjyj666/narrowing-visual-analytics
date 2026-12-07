@@ -35,7 +35,7 @@ The synthetic experiment is a **controlled experiment**. Under known types and t
 
 - Assumption: the main results score detectors against the generator's `t_star`.
 - Why: it is the only label that does not depend on the consumed items, and therefore on the detectors' own signal.
-- Limits: a different label changes the conclusions. With the pilot's label, Rolling-10's lead over Cumulative falls from 42.5 to 4.4 percentage points at the 10% target. The two labels differ in three ways at once: positive set, negative set and onset. Which of these drives the change is not yet separated.
+- Limits: a different label changes the conclusions. With the pilot's label, Rolling-10's lead over Cumulative falls from 47.7 to 2.3 percentage points at the 10% target. The two labels differ in three ways at once: positive set, negative set and onset. Which of these drives the change is not yet separated.
 - Evidence: [MF case, H1 label check and equal-sample diagnostic](mf_h1_diagnostic_findings.md), §2.
 - Status: Open, pending a decomposition that holds two of the three differences fixed at a time.
 
@@ -50,9 +50,9 @@ The synthetic experiment is a **controlled experiment**. Under known types and t
 
 **B2. One alarm rule for all detectors.**
 
-- Assumption: an alarm fires when a series stays below (1 − θ) × its value at index 19 for 3 consecutive indices, and only the first alarm counts.
-- Why: a single simple rule keeps the comparison about the measures, not the detection method.
-- Limits: other change detectors, such as CUSUM, are not evaluated. Detection rates and delays are specific to this rule.
+- Assumption: an alarm fires when a series stays below (1 − θ) × reference for 3 consecutive indices, and only the first alarm counts. The reference is the same for every detector: the diversity of items 0–19 (spec §4).
+- Why: a single simple rule keeps the comparison about the measures, not the detection method. A shared reference leaves the window as the only difference between detectors; under the earlier per-detector reference, Rolling-10's baseline covered only items 10–19.
+- Limits: other change detectors, such as CUSUM, are not evaluated. Detection rates and delays are specific to this rule. The shared reference was adopted after the main results were seen; results under the earlier per-detector reference are kept in `results/synthetic/synthetic_alarm_results_own_reference.csv`.
 - Status: Disclosed. CUSUM is deferred in the project plan.
 
 **B3. Thresholds are calibrated on synthetic stationary histories.**
