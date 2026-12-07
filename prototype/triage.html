@@ -135,9 +135,12 @@ const DSNAME = { synthetic: "synthetic", mf: "MF candidate", mf_repeats: "MF, re
 const ALPHA = "0.10";
 // First-alarm timing relative to an MF narrowing episode (docs/spec.md §7); "noep" means the user has none.
 const EPISODE_GROUPS = ["during", "before", "after", "none", "noep"];
-// Reference name -> [reference index, first index at which an alarm can fire] (docs/spec.md §7).
-// Only "startup" has a control; "early_mf" stays reachable through the URL (ref=early_mf) for checks.
-const REFS = { startup: [19, 20], early_mf: [29, 30] };
+// Reference name -> [reference index, first index at which an alarm can fire, series the baseline is read
+// from]. "startup" shares the cumulative value at 19, the diversity of items 0–19 (docs/spec.md §4); "early_mf"
+// (null) uses each detector's own value at 29 (§7). Only "startup" has a control; "early_mf" stays reachable
+// through the URL (ref=early_mf) for checks.
+const REFS = { startup: [19, 20, "c"], early_mf: [29, 30, null] };
+const REF_TEXT = { startup: "diversity of items 0–19", early_mf: "its value at step 29" };
 const $ = (id) => document.getElementById(id);
 // focus: the detector picked in the overview, or null. Without one, only the overview is shown.
 const state = { dataset: "synthetic", ref: "startup", scale: 1, scenario: "all", episodes: false, focus: null, group: null, selected: null };
@@ -153,9 +156,13 @@ function prepare(r) {
   return { id: r.id, sc: r.sc, user: r.u, t: r.t, tp: r.tp, ep: r.ep || null, s: { c: dec(r.c), r10: dec(r.r10), r20: dec(r.r20) } };
 }
 
-// Step 3: alarm rule and scoring (docs/spec.md §4–§5).
-function firstAlarm(v, theta, refIdx, start) {
-  const limit = (1 - theta) * v[refIdx];
+// Step 3: alarm rule and scoring (docs/spec.md §4–§5). The baseline is the history's reference value.
+function baseline(r, d) {
+  const [refIdx, , source] = REFS[state.ref];
+  return r.s[source || d][refIdx];
+}
+function firstAlarm(v, theta, base, start) {
+  const limit = (1 - theta) * base;
   let run = 0;
   for (let t = start; t < 120; t++) { if (v[t] < limit) { if (++run === 3) return t; } else run = 0; }
   return -1;
@@ -181,13 +188,13 @@ function focusGroup(r, f) {
 }
 
 function evaluate() {
-  const [refIdx, start] = REFS[state.ref], f = state.focus;
+  const start = REFS[state.ref][1], f = state.focus;
   for (const r of rows) {
     r.alarm = {}; r.ok = {}; r.rel = {};
     for (const d of DET) {
-      const v = r.s[d];
-      r.rel[d] = v.map((x) => x / v[refIdx]);
-      r.alarm[d] = firstAlarm(v, thetaOf(d), refIdx, start);
+      const v = r.s[d], base = baseline(r, d);
+      r.rel[d] = v.map((x) => x / base);
+      r.alarm[d] = firstAlarm(v, thetaOf(d), base, start);
       r.ok[d] = hasTruth() ? isCorrect(r, r.alarm[d]) : null;
     }
     if (!f) continue;
@@ -205,10 +212,10 @@ let ovCache = { key: null, stats: null };
 function overviewStats() {
   const key = `${state.dataset}|${state.ref}|${state.scale}`;
   if (ovCache.key === key) return ovCache.stats;
-  const [refIdx, start] = REFS[state.ref], stats = {};
+  const start = REFS[state.ref][1], stats = {};
   for (const d of DET) {
     const th = thetaOf(d);
-    const alarms = rows.map((r) => firstAlarm(r.s[d], th, refIdx, start));
+    const alarms = rows.map((r) => firstAlarm(r.s[d], th, baseline(r, d), start));
     stats[d] = { theta: th, ...(hasTruth() ? scoreSynthetic(alarms) : scoreMF(alarms)) };
     if (!hasTruth()) {
       const groups = rows.map((r, i) => episodeGroup(r, alarms[i]));
@@ -368,8 +375,7 @@ function drawGrid() {
 }
 function renderLegend() {
   if (!state.focus) return;
-  const refIdx = REFS[state.ref][0];
-  let html = `<span>${DNAME[state.focus]} ÷ its value at step ${refIdx}: 0.5<span class="ramp" style="background:linear-gradient(90deg,var(--heat-low),var(--heat-mid),var(--heat-high))"></span>1.5</span>` +
+  let html = `<span>${DNAME[state.focus]} ÷ ${REF_TEXT[state.ref]}: 0.5<span class="ramp" style="background:linear-gradient(90deg,var(--heat-low),var(--heat-mid),var(--heat-high))"></span>1.5</span>` +
     `<span><span class="sw" style="background:var(--fg)"></span>alarm tick: cumulative top · Rolling-10 middle · Rolling-20 bottom third</span>` +
     `<span>right squares: ${hasTruth() ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector</span>`;
   if (hasTruth()) html += `<span><span class="sw" style="background:var(--truth)"></span>known change point</span>`;
@@ -415,7 +421,7 @@ function renderDetail() {
   svg += `<text x="4" y="${stripY + 11}">topic</text>`;
   for (const t of [0, 20, 40, 60, 80, 100, 119]) svg += `<text x="${x(t)}" y="${H - 22}" text-anchor="middle">${t}</text>`;
   svg += `<text x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">step (dashed grey: reference at ${refIdx})</text></svg>`;
-  $("chart").innerHTML = svg + `<div class="legend">${DET.map((d) => `<span><span class="sw" style="background:var(--det-${d})"></span>${DNAME[d]} ÷ value at ${refIdx} (dashed: its threshold)</span>`).join("")}</div>`;
+  $("chart").innerHTML = svg + `<div class="legend">${DET.map((d) => `<span><span class="sw" style="background:var(--det-${d})"></span>${DNAME[d]} ÷ ${REF_TEXT[state.ref]} (dashed: its threshold)</span>`).join("")}</div>`;
   $("verdicts").innerHTML = DET.map((d) => {
     const a = r.alarm[d], verdict = hasTruth() ? ` <span class="pill ${r.ok[d] ? "ok" : "bad"}">${r.ok[d] ? "right" : "wrong"}</span>` : "";
     return `<div class="verdict"${d === state.focus ? ' style="border-color:var(--accent)"' : ""}><b>${DNAME[d]}</b><span class="mono">${a >= 0 ? "alarm at " + a : "no alarm"}</span>${verdict}<br><span class="note mono">θ = ${thetaOf(d).toFixed(3)}</span></div>`;

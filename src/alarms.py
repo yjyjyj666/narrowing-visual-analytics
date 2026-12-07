@@ -10,8 +10,17 @@ from metrics import first_alarms
 
 DETECTORS = ("cumulative", "rolling10", "rolling20")
 TARGETS = (0.05, 0.10, 0.20)
-# Reference name -> (reference index, first index at which an alarm can fire).
-REFERENCES = {"startup": (19, 20), "early_mf": (29, 30)}
+# Reference name -> (reference index, first index at which an alarm can fire, source).
+# Source "cumulative": every detector shares the cumulative value at the index, the
+# diversity of items 0..index (spec §4). Source None: each detector's own value at the
+# index (the MF early_mf reference, spec §7).
+REFERENCES = {"startup": (19, 20, "cumulative"), "early_mf": (29, 30, None)}
+
+
+def reference_values(series, detector, reference):
+    """Per-history baseline of one detector under the named reference."""
+    index, _, source = REFERENCES[reference]
+    return series[source or detector][:, index]
 
 
 def load_thresholds(path):
@@ -36,10 +45,10 @@ def alarm_table(series, thresholds, reference):
 
     series: {detector: (histories, steps)} as returned by metrics.diversity_series.
     """
-    reference_index, start = REFERENCES[reference]
+    start = REFERENCES[reference][1]
     return {
         (detector, target): first_alarms(
-            series[detector], series[detector][:, reference_index],
+            series[detector], reference_values(series, detector, reference),
             thresholds[detector, target], start)
         for detector in DETECTORS for target in TARGETS
     }

@@ -16,7 +16,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 BY_SEED_CSV = REPO_ROOT / "results" / "synthetic" / "synthetic_alarm_results_by_seed.csv"
 DETECTORS = ("cumulative", "rolling10", "rolling20")
 TARGET_KEYS = ("0.05", "0.10", "0.20")
-REFERENCES = {"startup": (19, 20), "early_mf": (29, 30)}
+# Reference name -> (index, first alarm index, series the baseline is read from; None = own).
+REFERENCES = {"startup": (19, 20, "cumulative"), "early_mf": (29, 30, None)}
 STEPS = 120
 # First defined index of each series (spec §2 and the recent-versus-early ratio).
 FIRST_DEFINED = {"cumulative": 1, "rolling10": 9, "rolling20": 19, "recent_vs_early": 19}
@@ -95,13 +96,14 @@ def check_record(record, theta, source):
         assert all(v is None for v in values[:first]) and all(v is not None for v in values[first:]), name
     # Step 3: references and alarms follow from the record's own series.
     for ref in references:
-        index, start = REFERENCES[ref]
+        index, start, source = REFERENCES[ref]
         for detector in DETECTORS:
             values = record["series"][detector]
-            assert record["reference"][ref][detector] == values[index]
+            baseline = record["series"][source or detector][index]
+            assert record["reference"][ref][detector] == baseline
             for key in TARGET_KEYS:
                 exported = record["alarms"][ref][detector][key]
-                assert alarm_matches(exported, values, values[index], start, theta[detector, key]), \
+                assert alarm_matches(exported, values, baseline, start, theta[detector, key]), \
                     (record["id"], ref, detector, key)
 
 

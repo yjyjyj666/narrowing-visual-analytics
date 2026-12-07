@@ -39,9 +39,13 @@ Each section is labeled:
   - `gradual`: from `t_star` on, each candidate comes from the restricted pool with probability min(1, (*t* − `t_star`) / 30).
 - A user's three histories share preferences, items and the random stream, so they are identical before `t_star`.
 
-## 4. Alarm rule and calibration (Implemented: `src/metrics.py`, `scripts/calibrate_synthetic_alarms.py`)
+## 4. Alarm rule and calibration (Implemented: `src/metrics.py`, `src/alarms.py`, `scripts/calibrate_synthetic_alarms.py`)
 
-- The reference value is a detector's value at index 19.
+- The reference value is the cumulative value at index 19, the diversity of the items at indices 0–19. Every detector shares it.
+- **Changed on December 7, 2026, after the main results were seen.** The rule agreed on November 11 used each detector's own value at index 19.
+  - Why: under that rule, Rolling-10's reference covered only items 10–19, so Rolling-10 differed from the other detectors in two ways at once, its current window and its reference sample. With a shared reference, the window is the only difference.
+  - Only Rolling-10 changes. Cumulative and Rolling-20 already covered items 0–19 at index 19.
+  - The superseded rule is kept for comparison: `scripts/calibrate_synthetic_alarms.py --reference own` writes its tables (§5) and asserts that their Cumulative and Rolling-20 rows match the main table. Report the change as post-hoc and show both tables when Rolling-10 results are compared.
 - An alarm fires when the series stays strictly below (1 − θ) × reference for three consecutive indices, counting from index 20. The alarm index is the third index of that run.
 - Only the first alarm of each history is used.
 - The calibration targets are α ∈ {0.05, 0.10, 0.20}.
@@ -61,6 +65,7 @@ The definitions below must not change after results are seen.
 - Results table columns, as written to `results/synthetic/synthetic_alarm_results.csv`:
   `detector, target_false_alarm_rate, theta, calibration_false_alarm_rate, evaluation_false_alarm_rate, scenario, users, hits, early_alarms, misses, mean_delay_steps_among_hits`.
   The per-seed table adds a leading `seed` column.
+  The superseded own-reference rule in §4 writes the same columns to `synthetic_alarm_results_own_reference.csv` and `synthetic_alarm_results_own_reference_by_seed.csv`.
 - **Proposed** (implemented in `scripts/evaluate_alternate_labels.py`): the H1 check rescores the same evaluation histories with the pilot's label instead of `t_star`, using the rules above unchanged.
   - The base is the diversity at indices 0–19, and s(*t*) is the diversity of the centred window *t*−5..*t*+4.
   - *Narrowed*: s(*t*) < 0.7 × base for 10 consecutive indices from 20 on; the onset is the first of them and replaces `t_star`.
@@ -98,11 +103,11 @@ Report the seeds with every result.
   - Its late top-ten ranking fell below a Random slate, so it did not act as a working recommender in the second half of the run.
   - Its results were removed. `scripts/run_mf_experiment.py --policies baseline` still runs it for comparison.
 - **Two references**, both reported:
-  - `startup`: the value at index 19; alarms are counted from index 20.
-  - `early_mf`: the value at index 29; alarms are counted from index 30.
+  - `startup`: the shared reference of §4, the cumulative value at index 19 (the 20 random startup items); alarms are counted from index 20.
+  - `early_mf`: each detector's own value at index 29; alarms are counted from index 30.
 - Under the `startup` reference, alarms at indices 20–29 are reported as **alarms in the first ten MF steps**.
   - This is a description of timing only. Do not say the switch to MF caused them.
-- The `early_mf` reference for `cumulative` still includes startup items, and so does the Rolling-20 window at index 29 (indices 10–29). State this limitation when reporting it.
+- The `early_mf` reference for `cumulative` still includes startup items, and so does the Rolling-20 window at index 29 (indices 10–29). The Rolling-10 window at index 29 covers only indices 20–29, so `early_mf` keeps the difference in reference sample that §4 removed for `startup`. State these limitations when reporting it.
 - MF has no known `t_star`, so no hit rate is computed.
 - **Proposed: one seed.** MF is a qualitative application. It shows whether behaviors seen in the synthetic experiment appear, and whether new forms of narrowing appear. It does not estimate stable rates, so it uses one seed (123). Report MF percentages as describing that seed only.
 - **Proposed**: θ for each detector and α is taken from the synthetic calibration in §4, not recalibrated on MF histories.
@@ -138,7 +143,7 @@ Both per-user files are arrays of records. In this example, the strings in array
     "rolling10": ["..."],
     "rolling20": ["..."]
   },
-  "reference": { "startup": { "cumulative": 0.80, "rolling10": 0.83, "rolling20": 0.80 } },
+  "reference": { "startup": { "cumulative": 0.80, "rolling10": 0.80, "rolling20": 0.80 } },
   "alarms": { "startup": { "rolling10": { "0.05": 66, "0.10": 65, "0.20": null } } }
 }
 ```
@@ -147,6 +152,7 @@ Both per-user files are arrays of records. In this example, the strings in array
   - Format: `s<seed>-u<user, 4 digits>-<scenario>`.
   - The MF format, `mf<seed>-u<user, 4 digits>` such as `mf123-u0042`, is Proposed.
 - `alarms` and `reference` are keyed by reference name. Synthetic records have only `startup`; MF records also have `early_mf`.
+  - `reference` holds the value each detector's alarm is computed against. Under `startup` the three values are equal (§4).
 - Alarm values are 0-based indices, or `null` for no alarm. `metrics.first_alarms` returns −1 for no alarm; the export converts it.
 - α keys are strings with two decimals: `"0.05"`, `"0.10"`, `"0.20"`.
 - `favorite_topics` is present only for synthetic records.
