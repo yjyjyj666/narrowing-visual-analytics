@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Detector Triage</title>
 <style>
-/* Layout: the overview on top, with the dataset picker and threshold slider in its header. Clicking an overview number shows group cards and the user-by-step matrix; an opened history replaces the matrix at full width. */
+/* Built with D3 v7: every view is drawn from data joins and D3 scales; the matrix's colored cells go to a canvas because a group can hold 60,000 of them. Layout: the overview on top, with the dataset picker and threshold slider in its header. Clicking an overview number shows group cards and the user-by-step matrix; an opened history replaces the matrix at full width. */
 :root {
   --bg: #f6f7f5; --surface: #ffffff; --fg: #1d2421; --muted: #5d6863; --line: #d9ddd9;
   --accent: #0f766e; --ok: #2f7d4f; --bad: #b42318; --truth: #d6336c; --switch: #7048e8;
@@ -45,7 +45,10 @@ input[type=range] { accent-color: var(--accent); width: 140px; }
 .panel[hidden] { display: none; }
 .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
 .scroller { max-height: 560px; overflow-y: auto; border: 1px solid var(--line); border-radius: 4px; }
-canvas { display: block; width: 100%; cursor: crosshair; }
+.gridwrap { position: relative; }
+canvas { display: block; width: 100%; }
+#gridMarks { position: absolute; top: 0; left: 0; cursor: crosshair; }
+#gridMarks text { font-family: var(--sans); font-size: 12px; }
 .status { font-size: 12px; color: var(--muted); min-height: 18px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); align-items: center; }
 .sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
@@ -66,6 +69,7 @@ table.ov { border-collapse: collapse; font-size: 12px; width: 100%; }
 .ov button:hover { text-decoration: underline; }
 .ov button:focus-visible { outline: 2px solid var(--accent); }
 svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
+.axis .domain { display: none; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -100,7 +104,7 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
         <label class="check mfOnly"><input id="episodes" type="checkbox"><span>Show narrowing episodes</span></label>
       </div>
       <div class="legend" id="legend"></div>
-      <div class="scroller" id="scroller"><canvas id="grid" height="200"></canvas></div>
+      <div class="scroller" id="scroller"><div class="gridwrap"><canvas id="grid" height="200"></canvas><svg id="gridMarks" aria-label="Alarms, change points and verdicts per row"></svg></div></div>
       <div class="status mono" id="status">Loading data…</div>
     </section>
     <section class="panel" id="detailPanel" aria-label="Selected history" hidden>
@@ -121,6 +125,8 @@ svg text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
   <p class="note">Alarms are recomputed in the page from series rounded to 4 decimals, with thresholds from the synthetic calibration (seeds 0–4) at a 10% target times the threshold scale, so a few may differ from the published tables. Matrix rows list users on whom the other two detectors disagree with the selected one first, then by user id. An MF narrowing episode (docs/spec.md §7) starts with the first 20 consecutive MF steps whose items have at most two main topics and lasts while the topics since its start stay at two or fewer. It uses topics only, never the diversity series: it flags a stretch to examine, not ground truth.</p>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script>if (!window.d3) document.getElementById("ovNote").textContent = "D3 did not load: the page needs internet access for d3@7.9.0 from cdn.jsdelivr.net.";</script>
 <script src="../data/triage_data.js"></script>
 <script>
 // Step 1: constants and state.
@@ -245,43 +251,53 @@ function scoreMF(alarms) {
            median: fired.length ? fired[Math.floor(fired.length / 2)] : null };
 }
 const pct = (k, n) => (n ? Math.round((100 * k) / n) + "%" : "–");
+// One overview cell per column: which matrix group it opens (g), for which detector and scenario, and its text.
+function overviewCells(d, s) {
+  const syn = hasTruth(), startup = state.ref === "startup", cells = [];
+  const add = (sc, g, html, title) => cells.push({ d, sc, g, html, title,
+    sel: state.focus === d && state.group === g && (!syn || state.scenario === sc) });
+  if (syn) {
+    add("s", "falarm", pct(s.s.alarmed, s.s.n), `${s.s.alarmed} of ${s.s.n} stationary users alarmed: opens them`);
+    for (const sc of ["a", "g"]) {
+      const b = s[sc];
+      add(sc, "hit", pct(b.hits, b.n), `${b.hits} of ${b.n} timely hits: opens them`);
+      add(sc, "early", pct(b.early, b.n), `${b.early} of ${b.n} alarmed before the change point (counted as misses): opens them`);
+      add(sc, "hit", b.hits ? (b.delay / b.hits).toFixed(1) : "–", `mean delay in steps over ${b.hits} timely hits: opens them`);
+    }
+  } else {
+    add("m", "alarm", pct(s.alarmed, s.n), `${s.alarmed} of ${s.n} users alarmed: opens them`);
+    if (startup) add("m", "first10", pct(s.first10, s.n), `${s.first10} of ${s.n} users first alarmed at steps 20-29: opens them`);
+    add("m", "alarm", s.median === null ? "–" : String(s.median), "median step of the first alarm among alarmed users: opens them");
+    add("m", "during", `${pct(s.during, s.episodes)} <span style="opacity:.6">of ${s.episodes}</span>`,
+        `${s.during} of ${s.episodes} users with a narrowing episode first alarmed during it: opens them grouped by timing`);
+  }
+  return cells;
+}
 function renderOverview() {
   const stats = overviewStats(), syn = hasTruth(), startup = state.ref === "startup";
-  // A cell is a button that opens the matrix group it counts (data-g), for that detector and scenario.
-  const cell = (d, sc, g, text, title) => {
-    const sel = state.focus === d && state.group === g && (!syn || state.scenario === sc);
-    return `<td${sel ? ' class="sel"' : ""}><button data-d="${d}" data-sc="${sc}" data-g="${g}" title="${title}">${text}</button></td>`;
-  };
   const head = syn ? ["Stationary: false alarms", "Abrupt: detected", "Abrupt: early alarms", "Abrupt: delay",
                       "Gradual: detected", "Gradual: early alarms", "Gradual: delay"]
                    : ["Alarmed", ...(startup ? ["In first ten MF steps"] : []), "Median first alarm", "Users with a narrowing episode: first alarm during it"];
-  let html = `<thead><tr><th class="name">Detector</th><th>θ</th>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>`;
-  for (const d of DET) {
-    const s = stats[d];
-    html += `<tr><td class="name"><span class="sw" style="background:var(--det-${d})"></span>${DNAME[d]}</td><td class="mono">${s.theta.toFixed(3)}</td>`;
-    if (syn) {
-      html += cell(d, "s", "falarm", pct(s.s.alarmed, s.s.n), `${s.s.alarmed} of ${s.s.n} stationary users alarmed: opens them`);
-      for (const sc of ["a", "g"]) {
-        const b = s[sc];
-        html += cell(d, sc, "hit", pct(b.hits, b.n), `${b.hits} of ${b.n} timely hits: opens them`);
-        html += cell(d, sc, "early", pct(b.early, b.n), `${b.early} of ${b.n} alarmed before the change point (counted as misses): opens them`);
-        html += cell(d, sc, "hit", b.hits ? (b.delay / b.hits).toFixed(1) : "–", `mean delay in steps over ${b.hits} timely hits: opens them`);
-      }
-    } else {
-      html += cell(d, "m", "alarm", pct(s.alarmed, s.n), `${s.alarmed} of ${s.n} users alarmed: opens them`);
-      if (startup) html += cell(d, "m", "first10", pct(s.first10, s.n), `${s.first10} of ${s.n} users first alarmed at steps 20-29: opens them`);
-      html += cell(d, "m", "alarm", s.median === null ? "–" : String(s.median), "median step of the first alarm among alarmed users: opens them");
-      html += cell(d, "m", "during", `${pct(s.during, s.episodes)} <span style="opacity:.6">of ${s.episodes}</span>`,
-                   `${s.during} of ${s.episodes} users with a narrowing episode first alarmed during it: opens them grouped by timing`);
-    }
-    html += "</tr>";
-  }
-  $("overview").innerHTML = html + "</tbody>";
-  $("ovSub").textContent = "10% false-alarm target" + (startup ? "" : " · reference at step 29");
-  $("focusClear").hidden = !state.focus;
-  $("ovNote").textContent = "Click a number to list the users it counts. " + (syn
+  // Header row and one row per detector, each built by a D3 data join.
+  const table = d3.select("#overview");
+  table.selectChildren().remove();
+  table.append("thead").append("tr").selectAll("th").data(["Detector", "θ", ...head]).join("th")
+    .attr("class", (h, i) => (i === 0 ? "name" : null)).text((h) => h);
+  const tr = table.append("tbody").selectAll("tr").data(DET).join("tr");
+  const name = tr.append("td").attr("class", "name");
+  name.append("span").attr("class", "sw").style("background", (d) => `var(--det-${d})`);
+  name.append("span").text((d) => DNAME[d]);
+  tr.append("td").attr("class", "mono").text((d) => stats[d].theta.toFixed(3));
+  // Every count is a button that opens the matrix group it counts.
+  tr.selectAll("td.cell").data((d) => overviewCells(d, stats[d])).join("td")
+    .attr("class", (c) => "cell" + (c.sel ? " sel" : ""))
+    .append("button").attr("title", (c) => c.title).html((c) => c.html)
+    .on("click", (ev, c) => focusOn(c.d, c.sc, c.g));
+  d3.select("#ovSub").text("10% false-alarm target" + (startup ? "" : " · reference at step 29"));
+  d3.select("#focusClear").property("hidden", !state.focus);
+  d3.select("#ovNote").text("Click a number to list the users it counts. " + (syn
     ? "The 10% target holds at threshold scale 1× only; the false-alarm column is the realized rate on this seed. Delay averages hits only; early alarms count as misses. A few counts can differ by one from results/synthetic/synthetic_alarm_results_by_seed.csv; pooled results over seeds 5–9 are in synthetic_alarm_results.csv."
-    : "MF has no known change point, so this compares alarm counts and timing only. Alarms in the first ten MF steps describe timing, not evidence that the switch to MF caused them. A narrowing episode is a topic-based flag, not ground truth.");
+    : "MF has no known change point, so this compares alarm counts and timing only. Alarms in the first ten MF steps describe timing, not evidence that the switch to MF caused them. A narrowing episode is a topic-based flag, not ground truth."));
 }
 function focusOn(d, sc, g) {
   // Overview -> matrix: the clicked cell picks the detector, the group it counts and, for synthetic data, the scenario.
@@ -318,133 +334,199 @@ const inView = (r, key) => inGroup(r, key) && (state.scenario === "all" || r.sc 
 function renderGroups() {
   const list = groupList();
   if (!list.some(([k]) => k === state.group)) state.group = list[0][0];
-  $("groups").innerHTML = "";
-  for (const [key, label] of list) {
-    // Count within the scenario filter, so a card agrees with the matrix it opens.
+  // One card per group, counted within the scenario filter so a card agrees with the matrix it opens.
+  const cards = list.map(([key, label]) => {
     const members = rows.filter((r) => inView(r, key));
     const by = (c) => members.filter((r) => r.sc === c).length;
-    const b = document.createElement("button");
-    b.className = "group"; b.setAttribute("aria-pressed", String(state.group === key));
-    b.innerHTML = `<b>${label}</b><span class="mono">${members.length} histories</span>` +
-      (hasTruth() ? `<small>stationary ${by("s")} · abrupt ${by("a")} · gradual ${by("g")}</small>` : "");
-    b.onclick = () => { state.group = key; state.selected = null; render(); };
-    $("groups").appendChild(b);
-  }
+    return { key, label, n: members.length, split: `stationary ${by("s")} · abrupt ${by("a")} · gradual ${by("g")}` };
+  });
+  d3.select("#groups").selectAll("button.group").data(cards, (c) => c.key)
+    .join((enter) => {
+      const b = enter.append("button").attr("class", "group");
+      b.append("b"); b.append("span").attr("class", "mono"); b.append("small");
+      return b;
+    })
+    .attr("aria-pressed", (c) => String(state.group === c.key))
+    .on("click", (ev, c) => { state.group = c.key; state.selected = null; render(); })
+    .call((b) => b.select("b").text((c) => c.label))
+    .call((b) => b.select("span").text((c) => `${c.n} histories`))
+    .call((b) => b.select("small").text((c) => (hasTruth() ? c.split : "")).property("hidden", !hasTruth()));
 }
 
-// Step 5: the user-by-step canvas. Rows where the other detectors disagree come first, then by user id.
+// Step 5: the user-by-step matrix. Rows where the other detectors disagree come first, then by user id.
 function sortRows(list) { return list.sort((a, b) => b.others - a.others || a.user - b.user); }
-// A cell is the selected detector's diversity relative to its reference: grey near 1, orange below, blue above.
-function cellColor(r, t) {
-  const mid = css("--heat-mid"), x = r.rel[state.focus][t];
-  if (isNaN(x)) return mid;
-  return x < 1 ? mix(mid, css("--heat-low"), Math.min(1, (1 - x) / 0.5)) : mix(mid, css("--heat-high"), Math.min(1, (x - 1) / 0.5));
+// A cell is the selected detector's diversity relative to its reference: grey near 1, orange below, blue above,
+// saturating at 0.5 and 1.5.
+function heatScale() {
+  const low = d3.interpolateRgb(css("--heat-low"), css("--heat-mid")), high = d3.interpolateRgb(css("--heat-mid"), css("--heat-high"));
+  const scale = d3.scaleDiverging([0.5, 1, 1.5], (u) => (u < 0.5 ? low(u * 2) : high(u * 2 - 1))).clamp(true);
+  return (v) => (isNaN(v) ? css("--heat-mid") : scale(v));
 }
+const STATUS_W = 30;
+let gridX = d3.scaleLinear();
 function drawGrid() {
   if ($("matrixPanel").hidden) return;
-  const canvas = $("grid"), width = $("scroller").clientWidth, n = shown.length;
+  const width = $("scroller").clientWidth, n = shown.length;
   rowH = Math.max(5, Math.min(16, Math.floor(520 / Math.max(n, 1))));
-  const statusW = 30, colW = (width - statusW) / 120, height = Math.max(rowH * n, 40);
+  const height = Math.max(rowH * n, 40), gap = rowH > 6 ? 1 : 0;
+  gridX = d3.scaleLinear([0, 120], [0, width - STATUS_W]);
+  const colW = gridX(1) - gridX(0);
+
+  // 5a: colored cells on the canvas, one per user and step, colored by the D3 diverging scale.
   const dpr = window.devicePixelRatio || 1;
-  canvas.width = width * dpr; canvas.height = height * dpr; canvas.style.height = height + "px";
-  const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const canvas = d3.select("#grid").attr("width", width * dpr).attr("height", height * dpr).style("height", height + "px");
+  const g = canvas.node().getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = css("--surface"); g.fillRect(0, 0, width, height);
-  if (!n) { g.fillStyle = css("--muted"); g.font = "12px " + css("--sans"); g.fillText("No histories in this group.", 10, 24); return; }
-  const fg = css("--fg");
+  const heat = heatScale();
   shown.forEach((r, i) => {
-    const y = i * rowH;
-    for (let t = 0; t < 120; t++) { g.fillStyle = cellColor(r, t); g.fillRect(t * colW, y, Math.ceil(colW), rowH - (rowH > 6 ? 1 : 0)); }
-    if (hasTruth() && r.t >= 0) { g.fillStyle = css("--truth"); g.fillRect(r.t * colW - 1, y, 2, rowH); }
-    if (state.episodes && r.ep) {
-      g.strokeStyle = css("--episode"); g.lineWidth = 1.5;
-      g.strokeRect(r.ep[0] * colW + 0.75, y + 0.75, (r.ep[1] - r.ep[0] + 1) * colW - 1.5, Math.max(1, rowH - 1.5));
-    }
-    // Alarm ticks: cumulative in the top third of the row, Rolling-10 middle, Rolling-20 bottom.
-    DET.forEach((d, k) => { const a = r.alarm[d]; if (a >= 0) { g.fillStyle = fg; g.fillRect(a * colW, y + (k * rowH) / 3, Math.max(2, colW), rowH / 3); } });
-    DET.forEach((d, k) => {
-      g.fillStyle = hasTruth() ? (r.ok[d] ? css("--ok") : css("--bad")) : (r.alarm[d] >= 0 ? fg : css("--heat-mid"));
-      g.fillRect(width - statusW + 3 + k * 9, y + 1, 7, Math.max(2, rowH - 2));
-    });
-    if ((state.selected || lastOpened) === r.id) { g.strokeStyle = css("--accent"); g.lineWidth = 2; g.strokeRect(1, y + 1, width - 2, rowH - 1); }
+    for (let t = 0; t < 120; t++) { g.fillStyle = heat(r.rel[state.focus][t]); g.fillRect(gridX(t), i * rowH, Math.ceil(colW), rowH - gap); }
   });
+
+  // 5b: everything else is SVG drawn by D3 joins over the same rows: change points, episodes, alarm ticks, verdicts.
+  const svg = d3.select("#gridMarks").attr("width", width).attr("height", height);
+  svg.selectChildren().remove();
+  // A transparent backdrop so hover and click work between marks.
+  svg.append("rect").attr("width", width).attr("height", height).attr("fill", "transparent");
+  if (!n) { svg.append("text").attr("x", 10).attr("y", 24).text("No histories in this group."); return; }
+  const row = svg.append("g").attr("pointer-events", "none").selectAll("g").data(shown, (r) => r.id).join("g")
+    .attr("transform", (r, i) => `translate(0,${i * rowH})`);
+  if (hasTruth()) {
+    row.filter((r) => r.t >= 0).append("rect").attr("x", (r) => gridX(r.t) - 1).attr("width", 2).attr("height", rowH).style("fill", "var(--truth)");
+  }
+  if (state.episodes) {
+    row.filter((r) => r.ep).append("rect")
+      .attr("x", (r) => gridX(r.ep[0]) + 0.75).attr("y", 0.75)
+      .attr("width", (r) => (r.ep[1] - r.ep[0] + 1) * colW - 1.5).attr("height", Math.max(1, rowH - 1.5))
+      .style("fill", "none").style("stroke", "var(--episode)").style("stroke-width", 1.5);
+  }
+  // Alarm ticks: cumulative in the top third of the row, Rolling-10 middle, Rolling-20 bottom.
+  row.selectAll("rect.tick").data((r) => DET.map((d, k) => ({ k, a: r.alarm[d] })).filter((o) => o.a >= 0)).join("rect")
+    .attr("class", "tick").attr("x", (o) => gridX(o.a)).attr("y", (o) => (o.k * rowH) / 3)
+    .attr("width", Math.max(2, colW)).attr("height", rowH / 3).style("fill", "var(--fg)");
+  // Right squares: each detector right/wrong (synthetic) or alarm/none (MF).
+  row.selectAll("rect.verdict").data((r) => DET.map((d, k) => ({ k, fill: hasTruth() ? (r.ok[d] ? "var(--ok)" : "var(--bad)")
+      : (r.alarm[d] >= 0 ? "var(--fg)" : "var(--heat-mid)") }))).join("rect")
+    .attr("class", "verdict").attr("x", (o) => width - STATUS_W + 3 + o.k * 9).attr("y", 1)
+    .attr("width", 7).attr("height", Math.max(2, rowH - 2)).style("fill", (o) => o.fill);
+  // Outline the row that is open, or was open before going back.
+  row.filter((r) => (state.selected || lastOpened) === r.id).append("rect")
+    .attr("x", 1).attr("y", 1).attr("width", width - 2).attr("height", rowH - 1)
+    .style("fill", "none").style("stroke", "var(--accent)").style("stroke-width", 2);
   // MF: mark the switch from random startup to MF, and a step-29 reference when the URL asks for one.
   if (!hasTruth()) {
-    g.fillStyle = css("--switch"); g.fillRect(20 * colW - 1, 0, 2, height);
-    if (state.ref === "early_mf") { g.globalAlpha = 0.5; g.fillRect(30 * colW - 1, 0, 1, height); g.globalAlpha = 1; }
+    svg.append("rect").attr("x", gridX(20) - 1).attr("width", 2).attr("height", height).style("fill", "var(--switch)").attr("pointer-events", "none");
+    if (state.ref === "early_mf") svg.append("rect").attr("x", gridX(30) - 1).attr("width", 1).attr("height", height)
+      .style("fill", "var(--switch)").attr("opacity", 0.5).attr("pointer-events", "none");
   }
 }
 function renderLegend() {
   if (!state.focus) return;
-  let html = `<span>${DNAME[state.focus]} ÷ ${REF_TEXT[state.ref]}: 0.5<span class="ramp" style="background:linear-gradient(90deg,var(--heat-low),var(--heat-mid),var(--heat-high))"></span>1.5</span>` +
-    `<span><span class="sw" style="background:var(--fg)"></span>alarm tick: cumulative top · Rolling-10 middle · Rolling-20 bottom third</span>` +
-    `<span>right squares: ${hasTruth() ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector</span>`;
-  if (hasTruth()) html += `<span><span class="sw" style="background:var(--truth)"></span>known change point</span>`;
-  else html += `<span><span class="sw" style="background:var(--switch)"></span>switch to MF at step 20${state.ref === "early_mf" ? " · faint: alarms count from 30" : ""}</span>`;
-  if (state.episodes) html += `<span><span class="sw" style="background:transparent;box-shadow:inset 0 0 0 1.5px var(--episode)"></span>narrowing episode (topics only)</span>`;
-  $("legend").innerHTML = html;
+  // Each legend item is [swatch style or null, text or HTML].
+  const items = [
+    [null, `${DNAME[state.focus]} ÷ ${REF_TEXT[state.ref]}: 0.5<span class="ramp" style="background:linear-gradient(90deg,var(--heat-low),var(--heat-mid),var(--heat-high))"></span>1.5`],
+    ["background:var(--fg)", "alarm tick: cumulative top · Rolling-10 middle · Rolling-20 bottom third"],
+    [null, `right squares: ${hasTruth() ? '<span class="ok">right</span> / <span class="bad">wrong</span>' : "alarm / none"} per detector`],
+    hasTruth() ? ["background:var(--truth)", "known change point"]
+               : ["background:var(--switch)", `switch to MF at step 20${state.ref === "early_mf" ? " · faint: alarms count from 30" : ""}`],
+  ];
+  if (state.episodes) items.push(["background:transparent;box-shadow:inset 0 0 0 1.5px var(--episode)", "narrowing episode (topics only)"]);
+  d3.select("#legend").selectAll("span.item").data(items).join("span").attr("class", "item")
+    .html(([sw, text]) => (sw ? `<span class="sw" style="${sw}"></span>` : "") + text);
 }
 
-// Step 6: the detail view of one history.
+// Step 6: the detail view of one history, drawn with D3 scales, a line generator and axes.
 function renderDetail() {
   const r = rows.find((x) => x.id === state.selected);
-  if (!r) { $("chart").innerHTML = ""; $("verdicts").innerHTML = ""; return; }
+  const chart = d3.select("#chart"), verdicts = d3.select("#verdicts");
+  if (!r) { chart.selectChildren().remove(); verdicts.selectChildren().remove(); return; }
   // Where this history sits in the matrix list; a threshold change can move it out of the group.
   const i = shown.findIndex((x) => x.id === r.id);
-  $("detailPos").textContent = i >= 0 ? `${i + 1} of ${shown.length} · ${listLabel}` : `no longer in "${listLabel}" at this threshold`;
-  $("prevBtn").disabled = i <= 0; $("nextBtn").disabled = i < 0 || i === shown.length - 1;
+  d3.select("#detailPos").text(i >= 0 ? `${i + 1} of ${shown.length} · ${listLabel}` : `no longer in "${listLabel}" at this threshold`);
+  d3.select("#prevBtn").property("disabled", i <= 0);
+  d3.select("#nextBtn").property("disabled", i < 0 || i === shown.length - 1);
   const [refIdx, start] = REFS[state.ref];
-  $("detailTitle").textContent = !hasTruth() ? `${DSNAME[state.dataset]} seed ${seedOf()} · user ${r.user}` +
+  d3.select("#detailTitle").text(!hasTruth() ? `${DSNAME[state.dataset]} seed ${seedOf()} · user ${r.user}` +
       (state.episodes ? (r.ep ? ` · narrowing episode at steps ${r.ep[0]}–${r.ep[1]}` : " · no narrowing episode") : "")
-    : `${r.id} · ${SC[r.sc]}${r.t >= 0 ? " · change at step " + r.t : ""}`;
-  const W = 1000, H = 320, L = 34, R = 8, top = 8, plotH = 220, stripY = 246, lo = 0.4, hi = 1.4;
-  const x = (t) => L + (t / 119) * (W - L - R);
-  const y = (v) => top + (1 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * plotH;
-  let svg = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Diversity relative to the reference, with thresholds and topics">`;
-  for (const v of [0.6, 0.8, 1.0, 1.2]) svg += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="4" y="${y(v) + 3}">${v.toFixed(1)}</text>`;
+    : `${r.id} · ${SC[r.sc]}${r.t >= 0 ? " · change at step " + r.t : ""}`);
+
+  // 6a: scales. Series are clamped to 0.4–1.4 so a deep drop stays on the chart.
+  const W = 1000, H = 320, L = 34, R = 8, top = 8, plotH = 220, stripY = 246;
+  const x = d3.scaleLinear([0, 119], [L, W - R]);
+  const y = d3.scaleLinear([0.4, 1.4], [top + plotH, top]).clamp(true);
+  chart.selectChildren().remove();
+  const svg = chart.append("svg").attr("viewBox", `0 0 ${W} ${H}`).attr("width", "100%")
+    .attr("role", "img").attr("aria-label", "Diversity relative to the reference, with thresholds and topics");
+
+  // 6b: gridlines and the y axis.
+  const yTicks = [0.6, 0.8, 1.0, 1.2];
+  svg.append("g").selectAll("line").data(yTicks).join("line")
+    .attr("x1", L).attr("x2", W - R).attr("y1", y).attr("y2", y).style("stroke", "var(--line)");
+  svg.append("g").attr("class", "axis").attr("transform", `translate(${L},0)`)
+    .call(d3.axisLeft(y).tickValues(yTicks).tickFormat(d3.format(".1f")).tickSize(0).tickPadding(6));
+
+  // 6c: the narrowing episode (MF), the reference step, the switch to MF and the known change point.
   if (state.episodes && r.ep) {
-    svg += `<rect x="${x(r.ep[0])}" y="${top}" width="${x(r.ep[1] + 1) - x(r.ep[0])}" height="${stripY + 14 - top}" fill="var(--episode)" opacity="0.08"/>` +
-      `<rect x="${x(r.ep[0])}" y="${stripY - 2}" width="${x(r.ep[1] + 1) - x(r.ep[0])}" height="18" fill="none" stroke="var(--episode)" stroke-width="1.5"/>` +
-      `<text x="${x(r.ep[0]) + 3}" y="${top + 10}">narrowing episode</text>`;
+    const ex = x(r.ep[0]), ew = x(r.ep[1] + 1) - x(r.ep[0]);
+    svg.append("rect").attr("x", ex).attr("y", top).attr("width", ew).attr("height", stripY + 14 - top).style("fill", "var(--episode)").attr("opacity", 0.08);
+    svg.append("rect").attr("x", ex).attr("y", stripY - 2).attr("width", ew).attr("height", 18)
+      .style("fill", "none").style("stroke", "var(--episode)").style("stroke-width", 1.5);
+    svg.append("text").attr("x", ex + 3).attr("y", top + 10).text("narrowing episode");
   }
-  svg += `<line x1="${x(refIdx)}" x2="${x(refIdx)}" y1="${top}" y2="${top + plotH}" stroke="var(--muted)" stroke-dasharray="2 3"/>`;
-  if (!hasTruth()) svg += `<line x1="${x(20)}" x2="${x(20)}" y1="${top}" y2="${stripY + 14}" stroke="var(--switch)" stroke-width="1.5"/>`;
-  if (hasTruth() && r.t >= 0) svg += `<line x1="${x(r.t)}" x2="${x(r.t)}" y1="${top}" y2="${stripY + 14}" stroke="var(--truth)" stroke-width="2"/>`;
-  for (const d of DET) {
-    const col = `var(--det-${d})`, rel = r.rel[d];
-    const pts = rel.map((v, t) => (isNaN(v) ? null : `${x(t).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).join(" ");
-    svg += `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="1.6"/>`;
-    svg += `<line x1="${x(start)}" x2="${W - R}" y1="${y(1 - thetaOf(d))}" y2="${y(1 - thetaOf(d))}" stroke="${col}" stroke-dasharray="4 3" opacity="0.8"/>`;
-    if (r.alarm[d] >= 0) svg += `<circle cx="${x(r.alarm[d])}" cy="${y(rel[r.alarm[d]])}" r="4" fill="${col}" stroke="var(--surface)" stroke-width="1.5"/>`;
-  }
+  const vline = (t, y2, style) => svg.append("line").attr("x1", x(t)).attr("x2", x(t)).attr("y1", top).attr("y2", y2).attr("style", style);
+  vline(refIdx, top + plotH, "stroke:var(--muted);stroke-dasharray:2 3");
+  if (!hasTruth()) vline(20, stripY + 14, "stroke:var(--switch);stroke-width:1.5");
+  if (hasTruth() && r.t >= 0) vline(r.t, stripY + 14, "stroke:var(--truth);stroke-width:2");
+
+  // 6d: per detector, its series, its threshold from the first alarmable step, and its first alarm.
+  const line = d3.line().defined((v) => !isNaN(v)).x((v, t) => x(t)).y(y);
+  const det = svg.append("g").selectAll("g").data(DET).join("g").style("--col", (d) => `var(--det-${d})`);
+  det.append("path").attr("d", (d) => line(r.rel[d])).attr("style", "fill:none;stroke:var(--col);stroke-width:1.6");
+  det.append("line").attr("x1", x(start)).attr("x2", W - R)
+    .attr("y1", (d) => y(1 - thetaOf(d))).attr("y2", (d) => y(1 - thetaOf(d)))
+    .attr("style", "stroke:var(--col);stroke-dasharray:4 3").attr("opacity", 0.8);
+  det.filter((d) => r.alarm[d] >= 0).append("circle")
+    .attr("cx", (d) => x(r.alarm[d])).attr("cy", (d) => y(r.rel[d][r.alarm[d]])).attr("r", 4)
+    .attr("style", "fill:var(--col);stroke:var(--surface);stroke-width:1.5");
+
+  // 6e: the topic strip, one cell per consumed item, and the x axis.
   const cw = (W - L - R) / 120;
-  r.tp.forEach((tp, t) => { svg += `<rect x="${(L + t * cw).toFixed(2)}" y="${stripY}" width="${(cw + 0.3).toFixed(2)}" height="14" fill="${TOPIC[tp]}"/>`; });
-  svg += `<text x="4" y="${stripY + 11}">topic</text>`;
-  for (const t of [0, 20, 40, 60, 80, 100, 119]) svg += `<text x="${x(t)}" y="${H - 22}" text-anchor="middle">${t}</text>`;
-  svg += `<text x="${(L + W) / 2}" y="${H - 6}" text-anchor="middle">step (dashed grey: reference at ${refIdx})</text></svg>`;
-  $("chart").innerHTML = svg + `<div class="legend">${DET.map((d) => `<span><span class="sw" style="background:var(--det-${d})"></span>${DNAME[d]} ÷ ${REF_TEXT[state.ref]} (dashed: its threshold)</span>`).join("")}</div>`;
-  $("verdicts").innerHTML = DET.map((d) => {
-    const a = r.alarm[d], verdict = hasTruth() ? ` <span class="pill ${r.ok[d] ? "ok" : "bad"}">${r.ok[d] ? "right" : "wrong"}</span>` : "";
-    return `<div class="verdict"${d === state.focus ? ' style="border-color:var(--accent)"' : ""}><b>${DNAME[d]}</b><span class="mono">${a >= 0 ? "alarm at " + a : "no alarm"}</span>${verdict}<br><span class="note mono">θ = ${thetaOf(d).toFixed(3)}</span></div>`;
-  }).join("");
+  svg.append("g").selectAll("rect").data(r.tp).join("rect")
+    .attr("x", (tp, t) => L + t * cw).attr("y", stripY).attr("width", cw + 0.3).attr("height", 14).attr("fill", (tp) => TOPIC[tp]);
+  svg.append("text").attr("x", 4).attr("y", stripY + 11).text("topic");
+  svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - 32})`)
+    .call(d3.axisBottom(x).tickValues([0, 20, 40, 60, 80, 100, 119]).tickSize(0));
+  svg.append("text").attr("x", (L + W) / 2).attr("y", H - 6).attr("text-anchor", "middle").text(`step (dashed grey: reference at ${refIdx})`);
+
+  // 6f: the series legend and one verdict card per detector.
+  chart.append("div").attr("class", "legend").selectAll("span").data(DET).join("span")
+    .html((d) => `<span class="sw" style="background:var(--det-${d})"></span>${DNAME[d]} ÷ ${REF_TEXT[state.ref]} (dashed: its threshold)`);
+  verdicts.selectAll("div.verdict").data(DET).join("div").attr("class", "verdict")
+    .style("border-color", (d) => (d === state.focus ? "var(--accent)" : null))
+    .html((d) => {
+      const a = r.alarm[d], verdict = hasTruth() ? ` <span class="pill ${r.ok[d] ? "ok" : "bad"}">${r.ok[d] ? "right" : "wrong"}</span>` : "";
+      return `<b>${DNAME[d]}</b><span class="mono">${a >= 0 ? "alarm at " + a : "no alarm"}</span>${verdict}<br><span class="note mono">θ = ${thetaOf(d).toFixed(3)}</span>`;
+    });
 }
 
 // Step 7: controls and rendering.
 function syncControls() {
   // Synthetic data has no narrowing episodes and one reference; MF has no scenarios.
   if (hasTruth()) { state.ref = "startup"; state.episodes = false; } else state.scenario = "all";
-  $("dataset").value = state.dataset;
-  for (const el of document.querySelectorAll(".mfOnly")) el.hidden = hasTruth();
-  for (const id of ["episodes", "episodes2"]) $(id).checked = state.episodes;
+  d3.select("#dataset").property("value", state.dataset);
+  d3.selectAll(".mfOnly").property("hidden", hasTruth());
+  d3.selectAll("#episodes, #episodes2").property("checked", state.episodes);
 }
 // The matrix and one opened history take turns below the overview; neither shows until a cell is picked.
 function showPanels() {
   const open = !!state.focus && rows.some((r) => r.id === state.selected);
-  $("groups").hidden = !state.focus;
-  $("matrixPanel").hidden = !state.focus || open; $("detailPanel").hidden = !open;
+  d3.select("#groups").property("hidden", !state.focus);
+  d3.select("#matrixPanel").property("hidden", !state.focus || open);
+  d3.select("#detailPanel").property("hidden", !open);
 }
 function showScale() {
-  for (const id of ["scale", "scale2"]) $(id).value = state.scale;
-  for (const id of ["scaleOut", "scaleOut2"]) $(id).textContent = state.scale.toFixed(2) + "×";
+  d3.selectAll("#scale, #scale2").property("value", state.scale);
+  d3.selectAll("#scaleOut, #scaleOut2").text(state.scale.toFixed(2) + "×");
 }
 function openRow(id) {
   state.selected = lastOpened = id;
@@ -470,37 +552,37 @@ function render() {
     renderGroups();
     shown = sortRows(rows.filter((r) => inView(r, state.group)));
     listLabel = groupList().find(([k]) => k === state.group)[1] + (state.scenario !== "all" ? " · " + SC[state.scenario] : "");
-    $("listTitle").textContent = `${listLabel} · ${shown.length} histories`;
+    d3.select("#listTitle").text(`${listLabel} · ${shown.length} histories`);
   }
   if (!state.selected) lastOpened = null;
   renderLegend(); showPanels(); drawGrid(); renderDetail();
-  $("status").textContent = shown.length ? "Hover a row for details; click to open it." : "";
+  d3.select("#status").text(shown.length ? "Hover a row for details; click to open it." : "");
   writeUrl();
 }
-$("dataset").addEventListener("change", (e) => {
+d3.select("#dataset").on("change", (e) => {
   // A new dataset starts at its overview, with no detector picked.
   Object.assign(state, { dataset: e.target.value, focus: null, group: null, selected: null, scenario: "all" });
   render();
 });
-$("overview").addEventListener("click", (e) => { const b = e.target.closest("button[data-d]"); if (b) focusOn(b.dataset.d, b.dataset.sc, b.dataset.g); });
-$("focusClear").onclick = clearFocus;
+d3.select("#focusClear").on("click", clearFocus);
 // The two threshold sliders (overview and history panel) share one state, so dragging either updates both and every view.
-for (const id of ["scale", "scale2"]) $(id).addEventListener("input", (e) => { state.scale = +e.target.value; showScale(); render(); });
+d3.selectAll("#scale, #scale2").on("input", (e) => { state.scale = +e.target.value; showScale(); render(); });
 // The narrowing-episode toggles (matrix and history headers) share one state, like the sliders.
-for (const id of ["episodes", "episodes2"]) $(id).addEventListener("change", (e) => { state.episodes = e.target.checked; render(); });
-function rowAt(ev) { const rect = $("grid").getBoundingClientRect(); return shown[Math.floor((ev.clientY - rect.top) / rowH)]; }
-$("grid").addEventListener("click", (ev) => { const r = rowAt(ev); if (r) openRow(r.id); });
-$("backBtn").onclick = backToMatrix;
-$("prevBtn").onclick = () => stepRow(-1);
-$("nextBtn").onclick = () => stepRow(1);
-$("grid").addEventListener("mousemove", (ev) => {
+d3.selectAll("#episodes, #episodes2").on("change", (e) => { state.episodes = e.target.checked; render(); });
+// Matrix pointer: the row under the pointer, and the step from the matrix's x scale.
+function rowAt(ev) { return shown[Math.floor(d3.pointer(ev)[1] / rowH)]; }
+d3.select("#gridMarks").on("click", (ev) => { const r = rowAt(ev); if (r) openRow(r.id); });
+d3.select("#gridMarks").on("mousemove", (ev) => {
   const r = rowAt(ev); if (!r) return;
-  const rect = $("grid").getBoundingClientRect(), step = Math.min(119, Math.max(0, Math.floor(((ev.clientX - rect.left) / (rect.width - 30)) * 120)));
+  const step = Math.min(119, Math.max(0, Math.floor(gridX.invert(d3.pointer(ev)[0]))));
   const alarms = DET.map((d) => `${DNAME[d]} ${r.alarm[d] >= 0 ? r.alarm[d] : "–"}`).join(" · ");
   const episode = state.episodes ? (r.ep ? ` · narrowing episode ${r.ep[0]}–${r.ep[1]}` : " · no narrowing episode") : "";
-  $("status").textContent = `user ${r.user}${hasTruth() ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms}${episode}`;
+  d3.select("#status").text(`user ${r.user}${hasTruth() ? " · " + SC[r.sc] : ""} · step ${step} · topic ${r.tp[step]} · alarms: ${alarms}${episode}`);
 });
-window.addEventListener("resize", () => drawGrid());
+d3.select("#backBtn").on("click", backToMatrix);
+d3.select("#prevBtn").on("click", () => stepRow(-1));
+d3.select("#nextBtn").on("click", () => stepRow(1));
+d3.select(window).on("resize", () => drawGrid());
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
 
 // Step 8: the view lives in the page URL, so a link reopens the same view (demo scripts, screenshots).
