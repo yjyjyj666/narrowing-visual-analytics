@@ -74,6 +74,30 @@ The first command is a small smoke test. The second compares the diversity measu
 
 Runs write JSON summaries and compressed synthetic histories under `results/`. Large arrays are ignored by Git. Runtime depends on machine and settings; the complete comparison takes several minutes, not just the smoke-test duration. A NUMBA or Matplotlib cache warning can be addressed by setting their cache directories to writable local locations.
 
+## Reproduce the paper figures
+
+From the repository root, with the environment active. Every seed is fixed: calibration 0–4, evaluation 5–9, MF 123.
+
+```bash
+python scripts/calibrate_synthetic_alarms.py   # synthetic histories, thresholds and Table I: results/synthetic/synthetic_alarm_results*.csv
+python scripts/window_sweep.py                 # Fig. 5 data: results/synthetic/window_sweep.csv
+python scripts/run_mf_experiment.py --seeds 123 --policies candidate candidate_repeats --output-dir results/mf_candidate
+python scripts/evaluate_alternate_labels.py    # Fig. 6a data
+python scripts/equal_sample_diagnostic.py      # Fig. 6b data
+python scripts/export_vis_data.py              # data/synthetic.json, data/mf.json, data/mf_repeats.json
+python scripts/check_export.py
+python prototype/build_triage_data.py          # data/triage_data.js for the tool
+python paper/make_figures.py                   # paper/figures/*.pdf
+```
+
+The whole sequence took about six minutes on a laptop. The MF simulation trains ALS on several threads, so MF histories differ slightly between runs: the MF numbers and the MF panel of Fig. 7 can shift a little, while the qualitative pattern stays the same. The first five commands rewrite the committed CSV files under `results/synthetic/`; with the pinned environment they come out unchanged. `paper/make_figures.py` writes Figs. 1, 2 and 4–7 and stops with an error if the 10% thresholds or the alarms of the three demonstration users differ from the paper.
+
+Fig. 3 is a screenshot of the tool, composed by `paper/compose_tool_figure.py` from two captures of a 1440-pixel-wide page at device scale 2: `prototype/triage.html?scenario=a&detector=r10&group=hit` with the first matrix row outlined (overview, group cards and matrix), and the same query with `&row=s5-u0006-abrupt` (history view).
+
+## Open the visualization tool
+
+After `prototype/build_triage_data.py`, open `prototype/triage.html` in a browser. The page loads D3 7.9.0 from jsDelivr, so it needs internet access. The view is kept in the page URL, so a link such as `prototype/triage.html?scenario=a&detector=r10&group=hit` reopens it.
+
 ## Checks and limitations
 
 - Tested runs used 500 users, 2,000 items, 20 random startup steps and 100 deployment steps, with fixed preferences and no repeated consumption.
